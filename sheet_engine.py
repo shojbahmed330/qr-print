@@ -127,63 +127,50 @@ def _haar_cascade(path):
 def crop_to_aspect(img: Image.Image, target_w_mm: float,
                    target_h_mm: float, zoom: float = 1.0,
                    offset_y: float = 0.0) -> tuple[Image.Image, str]:
-    """Crop so the face is centered with headroom; exact target aspect.
+    """Exact target aspect, ORIGINAL framing at zoom=1.0.
 
-    zoom: 0.7 (wider / photo smaller) .. 1.8 (tighter / photo bigger),
-    1.0 = automatic crop. offset_y: -50 (face up) .. +50 (face down),
-    percent; shifts the crop window the opposite way. Both are
-    clamped so the crop always stays inside the source image.
+    Owner 2026-12-30: changing the background must not change
+    the photo's size/framing — only the customer's zoom slider
+    zooms in/out. So zoom=1.0 is exactly the cover-fit framing
+    the page shows for the untouched photo (largest target-aspect
+    window, centred — same as CSS object-fit:cover), NOT a
+    tighter face crop. Background change then only recolours
+    the background; the person stays the same size/position.
+
+    zoom: 0.7 (photo smaller, padded) .. 1.8 (photo bigger),
+    1.0 = original framing. offset_y: -50 (face up) .. +50
+    (face down); shifts the window the opposite way. Zooming
+    out / shifting past the edge pads with the photo's own
+    border colour, which background removal then replaces.
     """
     zoom = min(max(float(zoom), 0.7), 1.8)
     offset_y = min(max(float(offset_y), -50.0), 50.0)
     aspect = target_w_mm / target_h_mm
     W, H = img.size
-    face = detect_face(img)
-    if face:
-        fx, fy, fw, fh = face
-        cx = fx + fw / 2
-        # Head (crown-to-chin) should be ~70-80% of photo height.
-        # Haar box is roughly the face; head height ~= 1.35 * fh.
-        crop_h = min(H, (fh * 1.35) / 0.65)
-        crop_w = crop_h * aspect
-        if crop_w > W:
-            crop_w = W
-            crop_h = crop_w / aspect
-        # Crown a little above the Haar box; leave ~8% headroom.
-        top = fy - fh * 0.35 - crop_h * 0.08
-        left = cx - crop_w / 2
-        method = "opencv-haar"
+    # Largest target-aspect window that fits (cover-fit).
+    if W / H > aspect:
+        base_h, base_w = float(H), H * aspect
     else:
-        # Heuristic: assume head is centered horizontally, upper third.
-        if W / H > aspect:
-            crop_h = H
-            crop_w = H * aspect
-        else:
-            crop_w = W
-            crop_h = W / aspect
-        # Leave headroom around the automatic crop so the customer
-        # zoom slider can also go WIDER (photo smaller), not only
-        # tighter. 85% of max-fit is the zoom=1.0 framing.
-        crop_w, crop_h = crop_w * 0.85, crop_h * 0.85
-        left = (W - crop_w) / 2
-        top = max(0.0, (H - crop_h) * 0.25)
-        method = "center-headroom-heuristic"
-    # Customer zoom: keep the crop centre, scale the window.
-    if zoom != 1.0:
-        cx, cy = left + crop_w / 2, top + crop_h / 2
-        crop_w = min(W, crop_w / zoom)
-        crop_h = crop_w / aspect
-        if crop_h > H:
-            crop_h = H
-            crop_w = crop_h * aspect
-        left, top = cx - crop_w / 2, cy - crop_h / 2
+        base_w, base_h = float(W), W / aspect
+    crop_w = base_w / zoom
+    crop_h = crop_w / aspect
+    left = (W - crop_w) / 2
+    top = (H - crop_h) / 2
     # Customer vertical shift: face down (+offset) = window up.
     top -= (offset_y / 100.0) * crop_h * 0.6
-    left = min(max(0.0, left), W - crop_w)
-    top = min(max(0.0, top), H - crop_h)
     box = (round(left), round(top),
            round(left + crop_w), round(top + crop_h))
-    return img.crop(box), method
+    if 0 <= box[0] and 0 <= box[1] and box[2] <= W and box[3] <= H:
+        return img.crop(box), "original-framing"
+    # Window extends past the photo (zoom out / big shift):
+    # pad with the average border colour so no hard edge shows.
+    import numpy as np
+    arr = np.asarray(img.convert("RGB"), dtype=float)
+    border = np.concatenate([arr[0], arr[-1], arr[:, 0], arr[:, -1]])
+    pad = tuple(int(v) for v in border.mean(axis=0))
+    canvas = Image.new("RGB", (box[2] - box[0], box[3] - box[1]), pad)
+    canvas.paste(img.convert("RGB"), (-box[0], -box[1]))
+    return canvas, "original-framing"
 
 
 # ------------------------------------------------------- background

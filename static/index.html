@@ -336,8 +336,8 @@ function applyCropPreview() {
   // transform is relative to the zoom/offset baked into it, so
   // the new background stays and only the person moves/scales.
   $("chosen").style.transform = frameFinished
-    ? `scale(${z / frameZoom}) translateY(${(o - frameOffset) * 0.3}%)`
-    : `scale(${z / 100}) translateY(${o * 0.3}%)`;
+    ? `scale(${z / frameZoom}) translateY(${(o - frameOffset) * 0.6}%)`
+    : `scale(${z / 100}) translateY(${o * 0.6}%)`;
 }
 function invalidatePreview() {
   if (previewId) {  // old sheet no longer matches the choices
