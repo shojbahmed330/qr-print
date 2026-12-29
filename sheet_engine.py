@@ -82,16 +82,17 @@ def detect_face(img: Image.Image):
     try:
         import cv2
         import numpy as np
+        arr = np.array(img.convert("RGB"))
+        gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+        cascade_path = os.path.join(
+            cv2.data.haarcascades,
+            "haarcascade_frontalface_default.xml")
+        cascade = cv2.CascadeClassifier(cascade_path)
+        faces = cascade.detectMultiScale(gray, scaleFactor=1.1,
+                                         minNeighbors=5,
+                                         minSize=(40, 40))
     except Exception:
-        return None
-    arr = np.array(img.convert("RGB"))
-    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
-    cascade_path = os.path.join(
-        cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
-    cascade = cv2.CascadeClassifier(cascade_path)
-    faces = cascade.detectMultiScale(gray, scaleFactor=1.1,
-                                     minNeighbors=5,
-                                     minSize=(40, 40))
+        return None  # e.g. OpenCV 5 dropped CascadeClassifier
     if len(faces) == 0:
         return None
     x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
