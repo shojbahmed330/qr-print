@@ -398,7 +398,12 @@ class Handler(BaseHTTPRequestHandler):
                     "image/jpeg")
             m = re.fullmatch(r"/preview/([\w-]+)\.jpg", path)
             if m:
-                return self.send_file(PREVIEWS / m.group(1) / "sheet.jpg",
+                pid = m.group(1)
+                if pid.endswith("-single"):
+                    return self.send_file(
+                        PREVIEWS / pid[:-7] / "sheet_single.jpg",
+                        "image/jpeg")
+                return self.send_file(PREVIEWS / pid / "sheet.jpg",
                                       "image/jpeg")
             return self.send_json({"error": "পাওয়া যায়নি"}, 404)
         except Exception as exc:  # noqa: BLE001
@@ -715,6 +720,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({
             "preview_id": preview_id,
             "preview_url": f"/preview/{preview_id}.jpg",
+            "single_url": f"/preview/{preview_id}-single.jpg",
             "preset_label": PRESET_LABELS[preset],
             "background_label": BACKGROUND_LABELS[background],
             "count": count,

@@ -285,6 +285,7 @@ def cloud_preview(shop_id: str, meta: dict, payload: dict) -> dict:
     return {
         "preview_id": meta["job_id"],
         "preview_url": f"/s/{shop_id}/preview/{meta['job_id']}.jpg",
+        "single_url": f"/s/{shop_id}/preview/{meta['job_id']}-single.jpg",
         "preset": preset, "preset_label": PRESET_LABELS[preset],
         "background": background,
         "background_label": BACKGROUND_LABELS[background],
@@ -597,7 +598,11 @@ class Handler(BaseHTTPRequestHandler):
                                "error": meta.get("error")})
 
     def preview_file(self, shop_id: str, preview_id: str):
-        path = job_dir(shop_id, preview_id) / "sheet.jpg"
+        if preview_id.endswith("-single"):
+            path = (job_dir(shop_id, preview_id[:-7])
+                    / "sheet_single.jpg")
+        else:
+            path = job_dir(shop_id, preview_id) / "sheet.jpg"
         if not path.is_file():
             return self.send_json({"error": "ছবি পাওয়া যায়নি"}, 404)
         body = path.read_bytes()

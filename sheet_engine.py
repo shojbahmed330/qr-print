@@ -834,12 +834,16 @@ def make_sheet(input_path: str, preset: str, count: int, bg: str,
         input_path, preset, bg, custom_mm=custom_mm,
         enhance=enhance, zoom=zoom, offset_y=offset_y)
     photo_w, photo_h = meta["photo_mm"]
+    # Single finished photo (upright, selected background) so the
+    # customer page can show it inside the crop frame itself.
+    single_path = out_prefix + "_single.jpg"
+    cell.save(single_path, "JPEG", quality=92, dpi=(DPI, DPI))
     result = layout_sheet_from_cell(
         cell, photo_w, photo_h, count, out_prefix,
         gap_x_mm=gap_x_mm, gap_y_mm=gap_y_mm,
         margin_x_mm=margin_x_mm, margin_y_mm=margin_y_mm,
         rotate=rotate)
-    return {**meta, **result}
+    return {**meta, **result, "single_jpg": single_path}
 
 
 def main(argv=None):

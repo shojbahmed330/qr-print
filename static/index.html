@@ -191,6 +191,7 @@
 <script>
 const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
 let options = null, imageData = null, previewId = null;
+let frameFinished = false;  // crop frame shows finished single photo
 let aiRequestId = null, flowChosen = null;  // shop-approval request id for this photo
 const $ = id => document.getElementById(id);
 // Cloud page lives under /s/<shop_id>/ — API calls must stay under
@@ -312,6 +313,12 @@ function invalidatePreview() {
   }
 }
 function cropChanged() {
+  if (frameFinished && imageData) {
+    // Slider moved: back to the original photo so zoom/offset
+    // apply once, not on top of the finished crop.
+    frameFinished = false;
+    $("chosen").src = imageData;
+  }
   applyCropPreview();
   aiRequestId = null;  // framing changed = new approval needed
   invalidatePreview();
@@ -367,6 +374,7 @@ function onPhotoChosen(e) {
   const reader = new FileReader();
   reader.onload = () => {
     imageData = reader.result;
+    frameFinished = false;
     $("chosen").src = imageData;
     $("cropFrame").style.display = "block";
     $("zoom").value = 100; $("offsetY").value = 0;
@@ -465,7 +473,17 @@ async function runPreview(fromBg = false) {
     const bgImg = $("bgPreview");
     bgImg.src = previewSrc;
     bgImg.style.display = "block";
-    if (fromBg) bgImg.scrollIntoView({behavior: "smooth", block: "center"});
+    // Owner clarification: the photo IN the crop/zoom frame
+    // (above the ছোট-বড় slider) must itself show the new
+    // background. Swap in the finished single photo, no extra
+    // zoom transform (crop already applied server-side).
+    if (d.single_url) {
+      frameFinished = true;
+      $("chosen").style.transform = "none";
+      $("chosen").src = d.single_url + "?t=" + Date.now();
+      $("cropFrame").style.display = "block";
+    }
+    if (fromBg) $("cropFrame").scrollIntoView({behavior: "smooth", block: "center"});
     $("printBtn").style.display = "block";
     const price = d.price_taka
       ? " — ৳" + bn(d.price_taka) + (d.ai_price_taka
@@ -473,7 +491,7 @@ async function runPreview(fromBg = false) {
             " + ভালো এডিট ৳" + bn(d.ai_price_taka) + ")" : "")
       : "";
     msg(`${d.preset_label} — ${bn(d.count)}টা ছবি তৈরি${price}। ঠিক থাকলে প্রিন্ট চাপুন।`, "ok");
-    $("bgStatus").textContent = "ব্যাকগ্রাউন্ড বদলানো হয়েছে। নিচের ছবিতে দেখুন।";
+    $("bgStatus").textContent = "ব্যাকগ্রাউন্ড বদলানো হয়েছে। ওপরের ছবিতে দেখুন।";
   } catch (err) {
     msg(err.message, "err");
     $("bgStatus").textContent = err.message;
