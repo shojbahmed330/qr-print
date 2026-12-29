@@ -40,7 +40,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
+
+import api_v1
 
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("CLOUD_DATA_DIR") or BASE / "cloud_data")
@@ -51,6 +53,15 @@ WAIT_SECONDS = 55          # customer long-poll for preview/print
 _lock = threading.Lock()
 _cond = threading.Condition()
 _rate: dict[str, list[float]] = {}
+_api = None  # lazy: DATA may be set by tests after import
+
+
+def api() -> api_v1.ApiV1:
+    global _api
+    if _api is None or _api.store.path.parent != DATA:
+        _api = api_v1.ApiV1(api_v1.Store(DATA), load_shops,
+                            register_shop)
+    return _api
 
 
 def _hash(token: str) -> str:
@@ -248,6 +259,16 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/s/([\w-]+)/preview/([\w-]+)\.jpg", path)
             if m:
                 return self.preview_file(m.group(1), m.group(2))
+            if api().handle(self, "GET", path):
+                return
+            if path == "/api/agent/settings":
+                shop_id = self.agent_shop()
+                if not shop_id:
+                    return self.send_json({"error": "unauthorized"}, 401)
+                return self.send_json({
+                    "settings": api().store.settings(shop_id),
+                    "settings_version":
+                        api().store.settings_version(shop_id)})
             if path == "/api/agent/jobs":
                 shop_id = self.agent_shop()
                 if not shop_id:
@@ -266,6 +287,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             cleanup_expired()
+            if api().handle(self, "POST", path):
+                return
+            if path == "/api/agent/order-status":
+                return self.agent_order_status()
             if path == "/api/shops/register":
                 admin = os.environ.get("CLOUD_ADMIN_TOKEN", "")
                 given = self.headers.get("X-Admin-Token", "")
@@ -291,6 +316,19 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self.send_json({"error": "সমস্যা হয়েছে"}, 500)
 
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        try:
+            if api().handle(self, "PUT", path):
+                return
+            return self.send_json({"error": "পাওয়া যায়নি"}, 404)
+        except ValueError as exc:
+            return self.send_json({"error": str(exc)}, 400)
+        except Exception:
+            return self.send_json({"error": "সমস্যা হয়েছে"}, 500)
+
+    do_PATCH = do_PUT
+
     # ----------------------------------------------------------- customer
     def customer_page(self, shop_id: str):
         if shop_id not in load_shops():
@@ -298,6 +336,24 @@ class Handler(BaseHTTPRequestHandler):
         html = (STATIC / "index.html").read_text(encoding="utf-8")
         # Point the existing customer page at this shop's cloud APIs.
         html = html.replace('fetch("/api/', f'fetch("/s/{shop_id}/api/')
+        pl = (parse_qs(urlparse(self.path).query).get("pl")
+              or [""])[0]
+        if pl:
+            state = api().store.print_link_state(shop_id, pl)
+            if state != "ok":
+                return self.send_json(
+                    {"error": "এই প্রিন্ট link-এর মেয়াদ শেষ বা "
+                              "আগেই ব্যবহার হয়েছে। দোকান থেকে "
+                              "নতুন link নিন।"}, 410)
+            # One-time link: tag this page's API calls with the
+            # token; relay consumes it on the print order.
+            inject = ("<script>const _pl=" + json.dumps(pl) + ";"
+                      "const _f=window.fetch;window.fetch=(u,o)=>"
+                      "_f(typeof u==='string'&&u.includes('/api/')"
+                      "?u+(u.includes('?')?'&':'?')+'pl='+"
+                      "encodeURIComponent(_pl):u,o);</script>")
+            html = html.replace("</body>", inject + "</body>") \
+                if "</body>" in html else html + inject
         body = html.encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -311,7 +367,24 @@ class Handler(BaseHTTPRequestHandler):
         if not rate_ok(self.ip()):
             return self.send_json(
                 {"error": "অনেকবার চেষ্টা হয়েছে। একটু পরে করুন।"}, 429)
+        pl = (parse_qs(urlparse(self.path).query).get("pl")
+              or [""])[0]
+        if pl and kind in ("print", "doc/print"):
+            if not api().store.consume_print_link(shop_id, pl):
+                return self.send_json(
+                    {"error": "এই প্রিন্ট link আগেই ব্যবহার হয়েছে "
+                              "বা মেয়াদ শেষ।"}, 410)
         meta = create_job(shop_id, kind, payload)
+        if kind in ("print", "doc/print"):
+            preview_id = str(payload.get("preview_id")
+                             or payload.get("doc_id") or "")
+            preview_meta = (load_job(shop_id, preview_id)
+                            if preview_id else None)
+            detail = api().order_detail(shop_id, kind, payload,
+                                        preview_meta)
+            api().store.record_order(
+                shop_id, "photo" if kind == "print" else "document",
+                meta["job_id"], detail)
         if kind == "ai-request":
             # Desktop creates the local request + shows it on the
             # panel; customer then polls ai-status (no long wait).
@@ -327,7 +400,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "সময় শেষ। আবার চেষ্টা করুন।"},
                                   410)
         if done["status"] == "done":
-            return self.send_json(done["result"])
+            return self.send_json(api().apply_settings_to_result(
+                shop_id, kind, done["result"]))
         if done["status"] == "failed":
             return self.send_json({"error": done["error"]}, 400)
         return self.send_json(
@@ -384,7 +458,37 @@ class Handler(BaseHTTPRequestHandler):
         meta["error"] = data.get("error")
         meta["result"] = data.get("result")
         save_job(meta)
+        if meta["kind"] in ("print", "doc/print"):
+            result = data.get("result") or {}
+            if data.get("error"):
+                api().on_order_status(shop_id, job_id, "failed",
+                                      {"error": data.get("error")})
+            else:
+                # Accepted into the shop queue; desktop later
+                # pushes printing/done via /api/agent/order-status.
+                api().store.update_order(
+                    shop_id, job_id, "queued",
+                    {"local_order_id": result.get("order_id"),
+                     **({"price_taka": result["price_taka"]}
+                        if result.get("price_taka") is not None
+                        else {})})
         return self.send_json({"ok": True})
+
+    def agent_order_status(self):
+        """Desktop pushes real print status (printing/done/...)."""
+        shop_id = self.agent_shop()
+        if not shop_id:
+            return self.send_json({"error": "unauthorized"}, 401)
+        data = self.read_json()
+        status = str(data.get("status") or "")
+        if status not in ("printing", "done", "failed", "cancelled"):
+            return self.send_json({"error": "status ঠিক নয়"}, 400)
+        order = api().on_order_status(
+            shop_id, str(data.get("job_id") or ""), status,
+            {"local_order_id": data.get("local_order_id")})
+        if order is None:
+            return self.send_json({"error": "order not found"}, 404)
+        return self.send_json({"ok": True, "status": status})
 
     def agent_ai_status(self):
         """Desktop pushes AI approval status for customer polling."""

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -45,12 +46,13 @@ class CloudSync:
                     self.state_path.read_text(encoding="utf-8"))
             except Exception:
                 pass
-        return {"previews": {}, "ai": {}, "ai_status": {}}
+        return {"previews": {}, "ai": {}, "ai_status": {},
+                "orders": {}, "settings_version": -1}
 
     def _save_state(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         # keep only recent mappings
-        for key in ("previews", "ai", "ai_status"):
+        for key in ("previews", "ai", "ai_status", "orders"):
             items = list(self.state.get(key, {}).items())[-200:]
             self.state[key] = dict(items)
         self.state_path.write_text(
@@ -69,9 +71,13 @@ class CloudSync:
 
     def _local(self, method: str, path: str, payload=None):
         data = json.dumps(payload).encode() if payload is not None else None
+        headers = {"Content-Type": "application/json"}
+        pin = os.environ.get("PHOTO_PRINT_SHOP_PIN", "").strip()
+        if pin:
+            headers["X-Shop-Pin"] = pin
         req = urllib.request.Request(
             self.local + path, data=data, method=method,
-            headers={"Content-Type": "application/json"})
+            headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=120) as resp:
                 body = resp.read()
@@ -140,6 +146,11 @@ class CloudSync:
                     return
                 code, data = self._local(
                     "POST", "/api/print", {"preview_id": local_preview})
+                if code == 200 and data.get("order_id"):
+                    self.state.setdefault("orders", {})[job_id] = {
+                        "local_order_id": data["order_id"],
+                        "status": "queued"}
+                    self._save_state()
                 self._result(job_id,
                              result=data if code == 200 else None,
                              error=None if code == 200
@@ -154,6 +165,12 @@ class CloudSync:
                     self.state["previews"][job_id] = data["doc_id"]
                     self._save_state()
                     data = {**data, "doc_id": job_id}
+                if code == 200 and kind == "doc/print" \
+                        and data.get("order_id"):
+                    self.state.setdefault("orders", {})[job_id] = {
+                        "local_order_id": data["order_id"],
+                        "status": "queued"}
+                    self._save_state()
                 self._result(job_id,
                              result=data if code == 200 else None,
                              error=None if code == 200
@@ -182,12 +199,64 @@ class CloudSync:
                              "status": data["status"],
                              "error": data.get("error")})
 
+    def push_order_statuses(self) -> None:
+        """Real print status -> cloud ledger + FormPilot webhook."""
+        orders = self.state.get("orders", {})
+        pending = {cid: o for cid, o in orders.items()
+                   if o.get("status") not in
+                   ("done", "failed", "cancelled")}
+        if not pending:
+            return
+        code, data = self._local("GET", "/api/queue")
+        if code != 200:
+            return
+        local = {o["order_id"]: o.get("status")
+                 for o in data.get("orders", [])}
+        for cloud_id, info in pending.items():
+            status = local.get(info.get("local_order_id"))
+            if status and status != info.get("status"):
+                self._cloud("POST", "/api/agent/order-status", {
+                    "job_id": cloud_id, "status": status,
+                    "local_order_id": info.get("local_order_id")})
+                info["status"] = status
+                self._save_state()
+
+    def pull_settings(self) -> None:
+        """FormPilot-set prices -> local shop config (API v1)."""
+        try:
+            data = self._cloud("GET", "/api/agent/settings")
+        except Exception:
+            return
+        version = data.get("settings_version", -1)
+        if version == self.state.get("settings_version"):
+            return
+        settings = data.get("settings") or {}
+        try:
+            import shop_config
+            cfg = shop_config.load()
+            if settings.get("prices_taka"):
+                cfg["prices_taka"] = {
+                    int(k): v for k, v in
+                    settings["prices_taka"].items()}
+            for key in ("doc_bw_price_taka",
+                        "doc_colour_price_taka",
+                        "ai_edit_price_taka"):
+                if settings.get(key) is not None:
+                    cfg[key] = settings[key]
+            shop_config.save(cfg)
+        except Exception:
+            return
+        self.state["settings_version"] = version
+        self._save_state()
+
     def poll_once(self) -> int:
         data = self._cloud("GET", "/api/agent/jobs")
         jobs = data.get("jobs", [])
         for job in jobs:
             self.handle_job(job)
         self.push_ai_statuses()
+        self.push_order_statuses()
+        self.pull_settings()
         self.status = f"cloud যুক্ত ({self.shop_id})"
         return len(jobs)
 
