@@ -1,0 +1,6 @@
+# Desktop app only (Windows shop PC). Core server/engine needs
+# requirements.txt; these add the app window, tray and .exe build.
+pywebview>=5.0
+pystray>=0.19
+pywin32>=306; sys_platform == "win32"
+pyinstaller>=6.0

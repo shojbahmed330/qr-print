@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Step 5: simple per-shop config, stored locally as shop_config.json.
+
+Shopkeeper edits one JSON file (or uses the CLI below): shop name,
+public URL (QR target), prices per quantity (taka), paper/printer
+settings. Default prices (owner 2026-12-29, bulk discount — more
+copies slightly cheaper per photo): 4=20, 8=40, 12=55, 16=70,
+20=85, 24=100 taka. A shop overrides any quantity in
+shop_config.json (or --price QTY=TAKA); setting a quantity to 0
+hides its price. Prices show on the customer page, the QR poster
+and the daily money total.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+# Desktop app sets PHOTO_PRINT_HOME to a writable app-data
+# folder (frozen .exe cannot write next to itself).
+BASE = Path(os.environ.get("PHOTO_PRINT_HOME")
+            or Path(__file__).resolve().parent)
+CONFIG_PATH = BASE / "shop_config.json"
+
+DEFAULT_PRICES_TAKA = {4: 20, 8: 40, 12: 55, 16: 70, 20: 85, 24: 100}
+
+DEFAULTS = {
+    "shop_name": "",            # e.g. "রহিম ফটো স্টুডিও"
+    "url": "",                  # QR target, e.g. http://192.168.1.10:8765/
+    "prices_taka": dict(DEFAULT_PRICES_TAKA),  # shop may override per quantity; 0 hides
+    "paper": "A4 photo paper",
+    "printer": "",              # chosen printer name (print agent also keeps its own)
+    "quality": "photo/best",
+    # AI-edit security (owner 2026-12-29): shop PIN unlocks the
+    # queue screen + AI approvals. Env PHOTO_PRINT_SHOP_PIN
+    # is preferred over storing it here. Empty = AI stays locked.
+    "shop_pin": "",
+    "ai_daily_cap": 20,          # max paid AI calls/day; 0 = off
+    "ai_daily_budget_usd": 0.5,  # max recorded AI cost/day; 0 = off
+    # Owner 2026-12-29: customer pays +2 taka per AI edit, on top
+    # of the photo price. Shop may change it; 0 = no extra charge.
+    "ai_edit_price_taka": 2,
+    # Document printing per-page rates (owner 2026-12-29;
+    # defaults labelled, shop may change): B/W 5, colour 20 taka.
+    "doc_bw_price_taka": 5,
+    "doc_colour_price_taka": 20,
+}
+
+
+def load(path: Path = CONFIG_PATH) -> dict:
+    cfg = dict(DEFAULTS)
+    configured = {}
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                cfg.update({k: v for k, v in data.items() if k in DEFAULTS})
+                if isinstance(data.get("prices_taka"), dict):
+                    configured = data["prices_taka"]
+        except Exception:
+            pass  # broken config must not break the customer page
+    # Prices: owner defaults, overridden per quantity by the shop;
+    # a configured 0 hides that quantity's price.
+    prices = dict(DEFAULT_PRICES_TAKA)
+    for k, v in configured.items():
+        try:
+            q, p = int(k), float(v)
+        except (TypeError, ValueError):
+            continue
+        if q <= 0:
+            continue
+        if p > 0:
+            prices[q] = int(p) if p == int(p) else p
+        elif p == 0:
+            prices.pop(q, None)
+    cfg["prices_taka"] = prices
+    return cfg
+
+
+def save(cfg: dict, path: Path = CONFIG_PATH) -> None:
+    out = {k: cfg.get(k, DEFAULTS[k]) for k in DEFAULTS}
+    out["prices_taka"] = {str(k): v for k, v in
+                          sorted((cfg.get("prices_taka") or {}).items(),
+                                 key=lambda kv: int(kv[0]))}
+    path.write_text(json.dumps(out, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+
+
+def price_for(count: int, cfg: dict | None = None):
+    """Taka price for this quantity (owner default or shop override),
+    or None if the shop hid it with 0 / quantity unknown."""
+    cfg = cfg if cfg is not None else load()
+    return cfg["prices_taka"].get(int(count))
+
+
+def ai_price(cfg: dict | None = None):
+    """Extra taka charged per AI edit (owner default 2)."""
+    cfg = cfg if cfg is not None else load()
+    try:
+        v = float(cfg.get("ai_edit_price_taka", 2))
+    except (TypeError, ValueError):
+        v = 2.0
+    return int(v) if v == int(v) else v
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--name", help="shop name")
+    ap.add_argument("--url", help="QR target URL")
+    ap.add_argument("--price", action="append", default=[],
+                    metavar="QTY=TAKA", help="override a default, e.g. --price 12=50; 0 hides")
+    ap.add_argument("--shop-pin", help="shop PIN for queue screen + AI approvals (env PHOTO_PRINT_SHOP_PIN preferred)")
+    ap.add_argument("--ai-daily-cap", type=int, help="max paid AI calls per day (0 = AI off)")
+    ap.add_argument("--ai-daily-budget", type=float, help="max AI cost USD per day (0 = AI off)")
+    ap.add_argument("--ai-edit-price", type=float, help="extra taka per AI edit (owner default 2)")
+    ap.add_argument("--paper")
+    ap.add_argument("--printer")
+    ap.add_argument("--show", action="store_true")
+    args = ap.parse_args()
+    cfg = load()
+    if args.name is not None:
+        cfg["shop_name"] = args.name
+    if args.url is not None:
+        cfg["url"] = args.url
+    if args.shop_pin is not None:
+        cfg["shop_pin"] = args.shop_pin
+    if args.ai_daily_cap is not None:
+        cfg["ai_daily_cap"] = args.ai_daily_cap
+    if args.ai_daily_budget is not None:
+        cfg["ai_daily_budget_usd"] = args.ai_daily_budget
+    if args.ai_edit_price is not None:
+        cfg["ai_edit_price_taka"] = args.ai_edit_price
+    if args.paper is not None:
+        cfg["paper"] = args.paper
+    if args.printer is not None:
+        cfg["printer"] = args.printer
+    for item in args.price:
+        q, _, p = item.partition("=")
+        cfg["prices_taka"][int(q)] = float(p)
+    if not args.show:
+        save(cfg)
+        print(f"Saved {CONFIG_PATH}")
+    shown = load()
+    if shown.get("shop_pin"):
+        shown["shop_pin"] = "****"  # never echo the PIN
+    print(json.dumps(shown, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

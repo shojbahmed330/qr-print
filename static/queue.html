@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>প্রিন্টের অর্ডার — দোকান</title>
+<style>
+  body { margin:0; font-family: system-ui, "Noto Sans Bengali", sans-serif;
+         background:#f4f6f4; color:#1c2a1e; }
+  header { background:#166534; color:#fff; padding:16px; text-align:center; }
+  header h1 { margin:0; font-size:22px; }
+  main { max-width:760px; margin:0 auto; padding:16px 14px 40px; }
+  .summary { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
+  .card { flex:1 1 140px; background:#fff; border:1px solid #dde5dd;
+          border-radius:12px; padding:12px; text-align:center; }
+  .card b { display:block; font-size:26px; }
+  .card span { color:#5b6b5d; font-size:14px; }
+  .order { display:flex; gap:14px; background:#fff; border:1px solid #dde5dd;
+           border-radius:12px; padding:14px 16px; margin-bottom:10px; }
+  .order img { width:84px; height:119px; object-fit:cover; border:1px solid #dde5dd;
+               border-radius:6px; background:#fff; }
+  .meta { flex:1; font-size:16px; line-height:1.55; }
+  .status { font-weight:700; }
+  .queued { color:#b45309; } .printing { color:#1d4ed8; }
+  .done { color:#166534; } .failed { color:#b91c1c; }
+  small { color:#5b6b5d; }
+  .btns { margin-top:8px; display:flex; gap:8px; flex-wrap:wrap; }
+  button { border:0; border-radius:8px; padding:9px 14px; font-size:15px;
+           cursor:pointer; font-family:inherit; }
+  .b-printing { background:#dbeafe; color:#1d4ed8; }
+  .b-done { background:#166534; color:#fff; }
+  .b-failed { background:#fee2e2; color:#b91c1c; }
+  button:disabled { opacity:.45; cursor:default; }
+</style>
+</head>
+<body>
+<header><h1>প্রিন্টের অর্ডার</h1></header>
+<main>
+  <div class="summary" id="summary"></div>
+  <div class="order" id="aiBox" style="display:block">
+    <div class="meta">
+      <b>ভালো এডিট (AI) — অনুমোদনের অনুরোধ
+        <span id="aiBadge" style="display:none;background:#b91c1c;
+          color:#fff;border-radius:999px;padding:2px 10px"></span></b><br>
+      <small>Customer ভালো এডিট বাছলে এখানে অনুরোধ আসবে, শব্দ হবে।
+      টাকা নিয়ে Approve চাপুন — এক অনুমোদনে একবারই AI এডিট হবে।
+      কোনো কোড বানাতে/বলতে হবে না।</small>
+      <div id="aiRequests" style="margin-top:10px"></div>
+      <small id="aiToday"></small>
+    </div>
+  </div>
+  <div id="list">লোড হচ্ছে…</div>
+</main>
+<script>
+const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
+const statusBn = {queued:"প্রিন্টের অপেক্ষায়", printing:"প্রিন্ট হচ্ছে",
+                  done:"হয়ে গেছে", failed:"সমস্যা হয়েছে"};
+
+// Shop PIN: asked once, kept only in this tab (sessionStorage),
+// sent as a header. Without the PIN the server refuses queue
+// data and AI approval, so a customer who scans the QR cannot
+// unlock AI edit at the shop's expense.
+function shopPin(force) {
+  let pin = sessionStorage.getItem("shopPin") || "";
+  if (!pin || force) {
+    pin = prompt("দোকানের PIN দিন") || "";
+    if (pin) sessionStorage.setItem("shopPin", pin);
+  }
+  return pin;
+}
+async function shopFetch(url, opts = {}) {
+  opts.headers = {...(opts.headers || {}), "X-Shop-Pin": shopPin(false)};
+  let r = await fetch(url, opts);
+  if (r.status === 401) {  // wrong/missing PIN: ask again once
+    sessionStorage.removeItem("shopPin");
+    opts.headers["X-Shop-Pin"] = shopPin(true);
+    r = await fetch(url, opts);
+  }
+  return r;
+}
+let seenAiRequests = new Set();
+let firstAiLoad = true;
+function beep() {
+  // Sound for a new AI request. Browsers may block audio until
+  // the operator has clicked once on this page; the red badge
+  // and title count still show.
+  try {
+    const ctx = beep.ctx || (beep.ctx =
+      new (window.AudioContext || window.webkitAudioContext)());
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(ctx.destination);
+    g.gain.setValueAtTime(0.25, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+    o.start(); o.stop(ctx.currentTime + 0.6);
+  } catch {}
+}
+async function decideAi(id, action, btn) {
+  btn.disabled = true;
+  btn.textContent = action === "approve" ? "এডিট হচ্ছে…" : "…";
+  try {
+    const r = await shopFetch(`/api/shop/ai-request/${id}/${action}`,
+      {method:"POST", headers:{"Content-Type":"application/json"},
+       body:"{}"});
+    const d = await r.json();
+    if (!r.ok) alert(d.error || "সমস্যা হয়েছে");
+  } catch { alert("সমস্যা হয়েছে। আবার চেষ্টা করুন।"); }
+  load();
+}
+function renderAiRequests(list) {
+  const pending = list.filter(r => r.status === "pending");
+  const badge = document.getElementById("aiBadge");
+  badge.style.display = pending.length ? "inline-block" : "none";
+  badge.textContent = bn(pending.length);
+  document.title = (pending.length ? "(" + pending.length + ") " : "")
+    + "প্রিন্টের অর্ডার — দোকান";
+  const fresh = pending.filter(r => !seenAiRequests.has(r.request_id));
+  if (fresh.length && !firstAiLoad) beep();
+  pending.forEach(r => seenAiRequests.add(r.request_id));
+  firstAiLoad = false;
+  document.getElementById("aiRequests").innerHTML = list.length
+    ? list.map(r => `<div class="order" style="margin-bottom:8px">
+        <img data-ai-thumb="${r.request_id}" alt="ছবি">
+        <div class="meta">
+          <b>${r.status === "running" ? "ভালো এডিট হচ্ছে…"
+               : "অনুমোদনের অপেক্ষায়"}</b><br>
+          ${r.preset_label} · ${bn(r.count)}টা ছবি ·
+          ব্যাকগ্রাউন্ড: ${r.background_label}<br>
+          ভালো এডিটের জন্য <b>+৳${bn(r.ai_price_taka)}</b> নিন
+          ${r.photo_price_taka ? "(ছবি ৳" + bn(r.photo_price_taka) + ")" : ""}<br>
+          <small>সময়: ${bn(r.created_at)} · ${bn(r.expires_at)} পর্যন্ত</small>
+          ${r.status === "pending" ? `<div class="btns">
+            <button class="b-done"
+              onclick="decideAi('${r.request_id}','approve',this)">Approve — টাকা পেয়েছি</button>
+            <button class="b-failed"
+              onclick="decideAi('${r.request_id}','reject',this)">Reject</button>
+          </div>` : ""}
+        </div></div>`).join("")
+    : "<small>এখন কোনো AI অনুরোধ নেই।</small>";
+  document.querySelectorAll("img[data-ai-thumb]").forEach(async img => {
+    try {
+      const r = await shopFetch(
+        `/api/shop/ai-request/${img.dataset.aiThumb}/jpg`);
+      if (r.ok) img.src = URL.createObjectURL(await r.blob());
+    } catch {}
+  });
+}
+async function setStatus(id, status) {
+  await shopFetch(`/api/queue/${id}/status`, {method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({status})});
+  load();
+}
+async function loadThumb(img, orderId) {
+  try {
+    const r = await shopFetch(`/api/queue/${orderId}/jpg`);
+    if (r.ok) img.src = URL.createObjectURL(await r.blob());
+  } catch {}
+}
+
+async function load() {
+  try {
+    const d = await (await shopFetch("/api/queue")).json();
+    renderAiRequests(d.ai_requests || []);
+    if (d.ai_today) {
+      const a = d.ai_today;
+      document.getElementById("aiToday").textContent =
+        `আজ AI এডিট: ${bn(a.calls)}/${bn(a.cap)} বার` +
+        (a.locked ? " — এখন বন্ধ আছে" : "");
+    }
+    const s = d.summary;
+    document.getElementById("summary").innerHTML = `
+      <div class="card"><b>${bn(s.orders_today)}</b><span>আজকের অর্ডার</span></div>
+      <div class="card"><b>${bn(s.photos_today)}</b><span>আজকের মোট ছবি</span></div>
+      <div class="card"><b>${bn(s.photos_done_today)}</b><span>প্রিন্ট হয়ে গেছে (ছবি)</span></div>
+      <div class="card"><b>${bn(s.by_status.queued + s.by_status.printing)}</b><span>বাকি আছে (অর্ডার)</span></div>
+      <div class="card"><b>৳${bn(s.money_done_today_taka)}</b><span>আজকের টাকা (প্রিন্ট হয়ে গেছে)</span></div>
+      <div class="card"><b>৳${bn(s.ai_money_done_today_taka || 0)}</b><span>ভালো এডিট থেকে (${bn(s.ai_orders_done_today || 0)}টা)</span></div>
+      <div class="card"><b>${bn(s.doc_orders_today || 0)}</b><span>ডকুমেন্ট অর্ডার (${bn(s.doc_pages_done_today || 0)} পৃষ্ঠা ছাপা)</span></div>
+      <div class="card"><b>৳${bn(s.doc_money_done_today_taka || 0)}</b><span>ডকুমেন্ট থেকে টাকা</span></div>`;
+    document.getElementById("list").innerHTML = d.orders.length
+      ? d.orders.map(o => `<div class="order">
+          <img data-thumb="${o.order_id}" alt="শিট">
+          <div class="meta">
+            <span class="status ${o.status}">${statusBn[o.status] || o.status}</span><br>
+            ${o.preset_label}<br>
+            ${o.kind === "document"
+              ? `${bn(o.pages)} পৃষ্ঠা × ${bn(o.copies)} কপি · ${o.background_label}`
+              : `${bn(o.count)}টা ছবি`}${o.price_taka ? " · ৳" + bn(o.price_taka) : ""}${o.ai_price_taka ? " (ভালো এডিট +৳" + bn(o.ai_price_taka) + ")" : ""} · ব্যাকগ্রাউন্ড: ${o.background_label || o.background}<br>
+            <small>সময়: ${bn(o.created_at)} · ${o.order_id}</small>
+            <div class="btns">
+              <button class="b-printing" ${o.status==="printing"?"disabled":""}
+                onclick="setStatus('${o.order_id}','printing')">প্রিন্ট হচ্ছে</button>
+              <button class="b-done" ${o.status==="done"?"disabled":""}
+                onclick="setStatus('${o.order_id}','done')">হয়ে গেছে</button>
+              <button class="b-failed" ${o.status==="failed"?"disabled":""}
+                onclick="setStatus('${o.order_id}','failed')">সমস্যা</button>
+            </div>
+          </div></div>`).join("")
+      : "এখনো কোনো অর্ডার আসেনি।";
+    document.querySelectorAll("img[data-thumb]").forEach(
+      img => loadThumb(img, img.dataset.thumb));
+  } catch { document.getElementById("list").textContent = "লোড হয়নি।"; }
+}
+load(); setInterval(load, 3000);
+</script>
+</body>
+</html>
