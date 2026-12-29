@@ -4,33 +4,41 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>প্রিন্টের অর্ডার — দোকান</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  body { margin:0; font-family: system-ui, "Noto Sans Bengali", sans-serif;
-         background:#f4f6f4; color:#1c2a1e; }
-  header { background:#166534; color:#fff; padding:16px; text-align:center; }
-  header h1 { margin:0; font-size:22px; }
-  main { max-width:760px; margin:0 auto; padding:16px 14px 40px; }
-  .summary { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
-  .card { flex:1 1 140px; background:#fff; border:1px solid #dde5dd;
-          border-radius:12px; padding:12px; text-align:center; }
-  .card b { display:block; font-size:26px; }
-  .card span { color:#5b6b5d; font-size:14px; }
-  .order { display:flex; gap:14px; background:#fff; border:1px solid #dde5dd;
-           border-radius:12px; padding:14px 16px; margin-bottom:10px; }
-  .order img { width:84px; height:119px; object-fit:cover; border:1px solid #dde5dd;
-               border-radius:6px; background:#fff; }
-  .meta { flex:1; font-size:16px; line-height:1.55; }
-  .status { font-weight:700; }
-  .queued { color:#b45309; } .printing { color:#1d4ed8; }
-  .done { color:#166534; } .failed { color:#b91c1c; }
-  small { color:#5b6b5d; }
-  .btns { margin-top:8px; display:flex; gap:8px; flex-wrap:wrap; }
-  button { border:0; border-radius:8px; padding:9px 14px; font-size:15px;
-           cursor:pointer; font-family:inherit; }
-  .b-printing { background:#dbeafe; color:#1d4ed8; }
-  .b-done { background:#166534; color:#fff; }
-  .b-failed { background:#fee2e2; color:#b91c1c; }
-  button:disabled { opacity:.45; cursor:default; }
+  :root{--green:#166534;--green-d:#14532d;--gold:#f59e0b;--ink:#20302a;--muted:#68766d;
+    --line:#dde5dd;--paper:#f4f6f4;--card:#ffffff;--soft:#eef7f0;--red:#b3261e;
+    --shadow:0 4px 16px rgba(22,60,35,.08)}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Hind Siliguri","Noto Sans Bengali",system-ui,sans-serif;
+    background:var(--paper);color:var(--ink);line-height:1.55}
+  header{background:var(--green);color:#fff;padding:24px 16px 20px;text-align:center;
+    border-bottom:1px solid #14532d}
+  header h1{margin:0;font-size:26px}
+  main{max-width:780px;margin:0 auto;padding:20px 14px 48px}
+  .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:11px;margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;
+    padding:16px 12px;text-align:center;box-shadow:var(--shadow)}
+  .card b{display:block;font-size:27px;color:var(--green-d)}
+  .card span{color:var(--muted);font-size:14px}
+  .order{display:flex;gap:15px;background:var(--card);border:1px solid var(--line);
+    border-radius:16px;padding:16px;margin-bottom:12px;box-shadow:var(--shadow)}
+  .order img{width:84px;height:119px;object-fit:cover;border:1px solid var(--line);
+    border-radius:9px;background:#fff}
+  .meta{flex:1;font-size:16px;line-height:1.6}
+  .status{font-weight:700}
+  .queued{color:#b45309}.printing{color:#1d4ed8}.done{color:var(--green-d)}.failed{color:var(--red)}
+  small{color:var(--muted)}
+  .btns{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
+  button{border:0;border-radius:11px;padding:11px 16px;font-size:15px;font-weight:600;
+    cursor:pointer;font-family:inherit}
+  .b-printing{background:#dbeafe;color:#1d4ed8}
+  .b-done{background:var(--green);color:#fff}
+  .b-failed{background:#fee2e2;color:var(--red)}
+  button:disabled{opacity:.45;cursor:default}
+  #aiBadge{background:var(--red);color:#fff;border-radius:999px;padding:2px 10px}
+  @media(max-width:520px){.order{flex-direction:column}.order img{width:110px;height:156px}}
 </style>
 </head>
 <body>
@@ -40,8 +48,7 @@
   <div class="order" id="aiBox" style="display:block">
     <div class="meta">
       <b>ভালো এডিট (AI) — অনুমোদনের অনুরোধ
-        <span id="aiBadge" style="display:none;background:#b91c1c;
-          color:#fff;border-radius:999px;padding:2px 10px"></span></b><br>
+        <span id="aiBadge" style="display:none"></span></b><br>
       <small>Customer ভালো এডিট বাছলে এখানে অনুরোধ আসবে, শব্দ হবে।
       টাকা নিয়ে Approve চাপুন — এক অনুমোদনে একবারই AI এডিট হবে।
       কোনো কোড বানাতে/বলতে হবে না।</small>
