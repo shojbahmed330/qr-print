@@ -53,6 +53,13 @@
     border:2px dashed #86b894;border-radius:14px;background:#f0f8f1;cursor:pointer;color:var(--muted)}
   input[type=file]::file-selector-button{font-family:inherit;font-weight:700;font-size:15px;
     background:var(--green);color:#fff;border:0;border-radius:10px;padding:10px 16px;margin-right:12px;cursor:pointer}
+  .photoBtns{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .photoBtn{padding:20px 8px;font-size:17px;line-height:1.35;border-radius:16px}
+  .photoBtn svg{width:34px;height:34px;margin-bottom:6px}
+  #cameraBtn{background:var(--green);color:#fff;border:2px solid var(--green);
+    box-shadow:0 6px 16px rgba(11,110,79,.28)}
+  #galleryBtn{background:#fff;color:var(--green-d);border:2px solid var(--green)}
+  .hiddenFile{display:none}
   #cropFrame{display:none;position:relative;overflow:hidden;border-radius:14px;
     margin:14px auto 0;max-width:300px;aspect-ratio:38/48;background:#e8ede8;
     border:1px solid var(--line);box-shadow:var(--shadow)}
@@ -106,7 +113,12 @@
   </section>
   <section class="step photoFlow">
     <h2><span class="num">১</span>আপনার ছবি দিন</h2>
-    <input type="file" id="photo" accept="image/*" capture="environment">
+    <div class="photoBtns">
+      <button type="button" id="cameraBtn" class="photoBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><br>ক্যামেরা দিয়ে ছবি তুলুন</button>
+      <button type="button" id="galleryBtn" class="photoBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-4 4 3 3-2 6 4"/></svg><br>গ্যালারি থেকে ছবি বাছুন</button>
+    </div>
+    <input type="file" id="photoCamera" class="hiddenFile" accept="image/*" capture="environment">
+    <input type="file" id="photo" class="hiddenFile" accept="image/*">
     <div id="cropFrame"><img id="chosen" alt="আপনার ছবি"></div>
     <div class="sliderRow">
       <label for="zoom">ছবি ছোট বড় করুন <span id="zoomVal"></span></label>
@@ -341,7 +353,7 @@ guardSlider($("zoom"));
 guardSlider($("offsetY"));
 applyCropPreview();
 
-$("photo").addEventListener("change", e => {
+function onPhotoChosen(e) {
   const f = e.target.files[0];
   if (!f) return;
   const reader = new FileReader();
@@ -358,7 +370,11 @@ $("photo").addEventListener("change", e => {
     msg("");
   };
   reader.readAsDataURL(f);
-});
+}
+$("photo").addEventListener("change", onPhotoChosen);
+$("photoCamera").addEventListener("change", onPhotoChosen);
+$("cameraBtn").addEventListener("click", () => $("photoCamera").click());
+$("galleryBtn").addEventListener("click", () => $("photo").click());
 
 function choicePayload() {
   return {
