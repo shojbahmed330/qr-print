@@ -192,6 +192,16 @@ def cleanup_expired(now: float | None = None) -> int:
                 if meta and now - meta["created_epoch"] > JOB_TTL:
                     shutil.rmtree(job, ignore_errors=True)
                     removed += 1
+    uploads = DATA / "uploads"
+    if uploads.is_dir():
+        for shop in uploads.iterdir():
+            for up in shop.iterdir():
+                try:
+                    if now - up.stat().st_mtime > JOB_TTL:
+                        shutil.rmtree(up, ignore_errors=True)
+                        removed += 1
+                except OSError:
+                    pass
     return removed
 
 
@@ -228,29 +238,24 @@ BACKGROUND_LABELS = {
 PRICES = {4: 20, 8: 40, 12: 55, 16: 70, 20: 85, 24: 100}
 
 
-def cloud_preview(shop_id: str, meta: dict, payload: dict) -> dict:
-    """Generate the preview sheet in the cloud (crop/zoom/offset,
-    background replace, enhance, A4 layout — same sheet_engine
-    as desktop, selfie-segmenter cutout fits Render free)."""
+def upload_path(shop_id: str, image_id: str) -> Path | None:
+    """Stored customer photo (upload-once speed fix 2026-12-29:
+    the phone sends the photo once, later previews/background
+    taps send only image_id). Shop-isolated, random id."""
+    if not re.fullmatch(r"im-[0-9a-f]{20}", image_id or ""):
+        return None
+    path = DATA / "uploads" / shop_id / image_id / "source.jpg"
+    return path if path.is_file() else None
+
+
+def store_upload(shop_id: str, payload: dict) -> tuple[Path, str]:
+    """Resolve payload image/image_id to a stored file.
+    Returns (path, image_id); raises ValueError (Bangla)."""
     import base64
     import io
-    preset = str(payload.get("preset") or "passport_shop")
-    background = str(payload.get("background") or "white")
-    try:
-        count = int(payload.get("count") or 0)
-        zoom = float(payload.get("zoom", 1.0))
-        offset_y = float(payload.get("offset_y", 0.0))
-    except (TypeError, ValueError):
-        raise ValueError("বাছাই ঠিকমতো করুন।")
-    if preset not in PRESET_LABELS:
-        raise ValueError("মাপ ঠিকমতো বাছুন।")
-    if background not in BACKGROUND_LABELS:
-        raise ValueError("ব্যাকগ্রাউন্ড ঠিকমতো বাছুন।")
-    if count not in PRESET_QUANTITIES[preset]:
-        raise ValueError("সংখ্যা শুধু ৪, ৮, ১২, ১৬, ২০ বা ২৪ "
-                         "হতে পারবে।")
-    if not (0.7 <= zoom <= 1.8) or not (-50 <= offset_y <= 50):
-        raise ValueError("ছবি ছোট-বড়/ওপর-নিচে ঠিকমতো বাছুন।")
+    existing = upload_path(shop_id, str(payload.get("image_id") or ""))
+    if existing and not payload.get("image"):
+        return existing, str(payload["image_id"])
     image_b64 = str(payload.get("image") or "")
     if "," in image_b64 and image_b64[:30].lower().startswith("data:"):
         image_b64 = image_b64.split(",", 1)[1]
@@ -272,10 +277,42 @@ def cloud_preview(shop_id: str, meta: dict, payload: dict) -> dict:
         raise
     except Exception:
         raise ValueError("ঠিকমতো ছবি দিন।")
+    image_id = "im-" + secrets.token_hex(10)
+    folder = DATA / "uploads" / shop_id / image_id
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "source.jpg"
+    path.write_bytes(raw)
+    return path, image_id
+
+
+def cloud_preview(shop_id: str, meta: dict, payload: dict) -> dict:
+    """Generate the preview sheet in the cloud (crop/zoom/offset,
+    background replace, enhance, A4 layout — same sheet_engine
+    as desktop, selfie-segmenter cutout fits Render free).
+    Background taps reuse the cached cutout + stored photo,
+    so they return in well under a second (speed fix)."""
+    preset = str(payload.get("preset") or "passport_shop")
+    background = str(payload.get("background") or "white")
+    try:
+        count = int(payload.get("count") or 0)
+        zoom = float(payload.get("zoom", 1.0))
+        offset_y = float(payload.get("offset_y", 0.0))
+    except (TypeError, ValueError):
+        raise ValueError("বাছাই ঠিকমতো করুন।")
+    if preset not in PRESET_LABELS:
+        raise ValueError("মাপ ঠিকমতো বাছুন।")
+    if background not in BACKGROUND_LABELS:
+        raise ValueError("ব্যাকগ্রাউন্ড ঠিকমতো বাছুন।")
+    if count not in PRESET_QUANTITIES[preset]:
+        raise ValueError("সংখ্যা শুধু ৪, ৮, ১২, ১৬, ২০ বা ২৪ "
+                         "হতে পারবে।")
+    if not (0.7 <= zoom <= 1.8) or not (-50 <= offset_y <= 50):
+        raise ValueError("ছবি ছোট-বড়/ওপর-নিচে ঠিকমতো বাছুন।")
+    src, image_id = store_upload(shop_id, payload)
+    payload["image_id"] = image_id
+    payload.pop("image", None)  # stored job stays small
     folder = job_dir(shop_id, meta["job_id"])
     folder.mkdir(parents=True, exist_ok=True)
-    src = folder / "source.jpg"
-    src.write_bytes(raw)
     import sheet_engine as se
     result = se.make_sheet(str(src), preset, count, background,
                            str(folder / "sheet"), zoom=zoom,
@@ -284,6 +321,8 @@ def cloud_preview(shop_id: str, meta: dict, payload: dict) -> dict:
     price = PRICES[count]
     return {
         "preview_id": meta["job_id"],
+        "image_id": image_id,
+        "cutout_cached": result.get("cutout_cached"),
         "preview_url": f"/s/{shop_id}/preview/{meta['job_id']}.jpg",
         "single_url": f"/s/{shop_id}/preview/{meta['job_id']}-single.jpg",
         "preset": preset, "preset_label": PRESET_LABELS[preset],
@@ -528,6 +567,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     {"error": "এই প্রিন্ট link আগেই ব্যবহার হয়েছে "
                               "বা মেয়াদ শেষ।"}, 410)
+        # Upload-once: store the photo, keep only image_id in
+        # the job. Desktop-bound jobs (AI/print rebuild) get
+        # the image injected back below, desktop unchanged.
+        if kind in ("preview", "ai-request") and \
+                (payload.get("image") or payload.get("image_id")):
+            try:
+                _path, _iid = store_upload(shop_id, payload)
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            payload = {**payload, "image_id": _iid}
+            payload.pop("image", None)
+            if kind == "ai-request" or payload.get("ai_edit"):
+                import base64 as _b64
+                payload["image"] = ("data:image/jpeg;base64," +
+                                    _b64.b64encode(
+                                        _path.read_bytes()).decode())
         meta = create_job(shop_id, kind, payload)
         if kind == "preview" and not payload.get("ai_edit"):
             # Cloud preview (owner bug 2026-12-29: background
@@ -551,8 +606,15 @@ class Handler(BaseHTTPRequestHandler):
             prev = load_job(shop_id,
                             str(payload.get("preview_id") or ""))
             if prev and prev.get("cloud_preview"):
-                payload = {**payload,
-                           "cloud_preview": prev["payload"]}
+                cp = dict(prev["payload"])
+                if not cp.get("image") and cp.get("image_id"):
+                    up = upload_path(shop_id, str(cp["image_id"]))
+                    if up:
+                        import base64 as _b64
+                        cp["image"] = ("data:image/jpeg;base64," +
+                                       _b64.b64encode(
+                                           up.read_bytes()).decode())
+                payload = {**payload, "cloud_preview": cp}
                 meta["payload"] = payload
                 save_job(meta)
         if kind in ("print", "doc/print"):

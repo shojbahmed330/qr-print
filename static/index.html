@@ -191,6 +191,7 @@
 <script>
 const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
 let options = null, imageData = null, previewId = null;
+let imageId = null;  // server-stored photo; upload once (speed fix)
 let frameFinished = false;  // crop frame shows finished single photo
 let frameZoom = 100, frameOffset = 0;  // zoom/offset baked into that photo
 let appliedBackground = null;  // background baked into the frame photo
@@ -395,9 +396,13 @@ applyCropPreview();
 function onPhotoChosen(e) {
   const f = e.target.files[0];
   if (!f) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    imageData = reader.result;
+  // Downscale on the phone to max 1600px before upload (speed
+  // fix 2026-12-29): print cell is only 449x567px, so no
+  // visible quality loss, but a 4MB camera photo uploads as
+  // a few hundred KB. EXIF orientation honoured.
+  const done = dataUrl => {
+    imageData = dataUrl;
+    imageId = null;  // new photo: upload it once, then reuse id
     frameFinished = false;
     appliedBackground = null;
     frameZoom = 100; frameOffset = 0;
@@ -413,7 +418,29 @@ function onPhotoChosen(e) {
     msg("");
     runPreview();  // show the photo with chosen background at once
   };
-  reader.readAsDataURL(f);
+  const raw = () => {
+    const reader = new FileReader();
+    reader.onload = () => done(reader.result);
+    reader.readAsDataURL(f);
+  };
+  const shrink = bmp => {
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    if (scale >= 1) return raw();  // already small: keep original
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * scale);
+    c.height = Math.round(bmp.height * scale);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    done(c.toDataURL("image/jpeg", 0.9));
+  };
+  if (window.createImageBitmap) {
+    createImageBitmap(f, {imageOrientation: "from-image"})
+      .then(shrink).catch(raw);
+  } else {
+    const img = new Image();
+    img.onload = () => { shrink(img); URL.revokeObjectURL(img.src); };
+    img.onerror = raw;
+    img.src = URL.createObjectURL(f);
+  }
 }
 $("photo").addEventListener("change", onPhotoChosen);
 $("photoCamera").addEventListener("change", onPhotoChosen);
@@ -422,7 +449,9 @@ $("galleryBtn").addEventListener("click", () => $("photo").click());
 
 function choicePayload() {
   return {
-    image: imageData,
+    // Upload once: after the first preview the server holds
+    // the photo; send only its id (background taps stay fast).
+    ...(imageId ? {image_id: imageId} : {image: imageData}),
     preset: document.querySelector('input[name=preset]:checked').value,
     background: document.querySelector('input[name=background]:checked').value,
     count: +document.querySelector('input[name=qty]:checked').value,
@@ -470,7 +499,7 @@ async function waitForAiApproval() {
 }
 
 let previewBusy = false, previewPending = false, previewPendingFromBg = false;
-async function runPreview(fromBg = false) {
+async function runPreview(fromBg = false, retried = false) {
   if (!imageData) return msg("আগে আপনার ছবি দিন।", "err");
   if (previewBusy) { previewPending = true; previewPendingFromBg = previewPendingFromBg || fromBg; return; }  // latest wins
   previewBusy = true;
@@ -489,7 +518,16 @@ async function runPreview(fromBg = false) {
         ai_request_id: useAi ? aiRequestId : null,
       })});
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || "সমস্যা হয়েছে");
+    if (!r.ok) {
+      // Stored photo expired (server restart): re-upload once.
+      if (imageId && imageData && !retried) {
+        imageId = null; previewBusy = false;
+        $("previewBtn").disabled = false;
+        return runPreview(fromBg, true);
+      }
+      throw new Error(d.error || "সমস্যা হয়েছে");
+    }
+    if (d.image_id) imageId = d.image_id;
     previewId = d.preview_id;
     const previewSrc = d.preview_url + "?t=" + Date.now();
     $("sheet").src = previewSrc;

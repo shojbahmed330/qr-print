@@ -42,6 +42,7 @@ BASE = Path(os.environ.get("PHOTO_PRINT_HOME")
 DATA = BASE / "data"
 PREVIEWS = DATA / "previews"
 AI_REQUESTS = DATA / "ai_requests"
+UPLOADS = DATA / "uploads"
 QUEUE = BASE / "queue"
 STATIC = BASE / "static"
 if not STATIC.is_dir():  # frozen desktop app: bundled static/
@@ -160,6 +161,24 @@ def save_upload(image_b64: str, dest: Path) -> None:
             or min(w, h) < 50:
         raise ValueError("এটা ঠিক ছবি নয়। JPG/PNG ছবি দিন।")
     dest.write_bytes(raw)
+
+
+def resolve_upload(data: dict) -> tuple[Path, str]:
+    """Upload-once (speed fix 2026-12-29): photo stored once,
+    later previews/background taps send only image_id."""
+    image_id = str(data.get("image_id") or "")
+    if image_id and not data.get("image"):
+        if re.fullmatch(r"im-[0-9a-f]{20}", image_id):
+            path = UPLOADS / image_id / "source.jpg"
+            if path.is_file():
+                return path, image_id
+        raise ValueError("ছবি পাওয়া যায়নি। আবার ছবি দিন।")
+    image_id = "im-" + secrets.token_hex(10)
+    folder = UPLOADS / image_id
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "source.jpg"
+    save_upload(data.get("image") or "", path)
+    return path, image_id
 
 
 def validate_choice(preset, background, count):
@@ -479,8 +498,7 @@ class Handler(BaseHTTPRequestHandler):
         request_id = "ai-" + secrets.token_hex(10)
         folder = _ai_req_folder(request_id)
         folder.mkdir(parents=True, exist_ok=True)
-        src = folder / "source.jpg"
-        save_upload(data.get("image") or "", src)
+        src, image_id = resolve_upload(data)
         # System FIRST applies background + framing; that finished
         # single photo is what AI will clean (owner order).
         cell, prep = se.prepare_single_photo(
@@ -639,8 +657,9 @@ class Handler(BaseHTTPRequestHandler):
         preview_id = new_id("pv")
         folder = PREVIEWS / preview_id
         folder.mkdir(parents=True, exist_ok=True)
-        src = folder / "source.jpg"
-        save_upload(data.get("image") or "", src)
+        src, image_id = resolve_upload(data)
+        # Print queue copies folder/source.jpg; keep it there.
+        shutil.copyfile(src, folder / "source.jpg")
         ai_info = None
         if data.get("ai_edit"):
             # Preview never calls AI. It only uses an APPROVED,
@@ -719,6 +738,8 @@ class Handler(BaseHTTPRequestHandler):
             encoding="utf-8")
         self.send_json({
             "preview_id": preview_id,
+            "image_id": image_id,
+            "cutout_cached": result.get("cutout_cached"),
             "preview_url": f"/preview/{preview_id}.jpg",
             "single_url": f"/preview/{preview_id}-single.jpg",
             "preset_label": PRESET_LABELS[preset],
@@ -947,8 +968,9 @@ def cleanup_expired(now: float | None = None) -> None:
     except Exception:
         pass
     try:
-        if AI_REQUESTS.is_dir():
-            for folder in AI_REQUESTS.iterdir():
+        for root in (AI_REQUESTS, UPLOADS):
+          if root.is_dir():
+            for folder in root.iterdir():
                 try:
                     if folder.is_dir() and \
                             now - folder.stat().st_mtime > PREVIEW_TTL:

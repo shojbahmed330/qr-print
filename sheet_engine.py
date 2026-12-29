@@ -82,21 +82,46 @@ def detect_face(img: Image.Image):
     try:
         import cv2
         import numpy as np
-        arr = np.array(img.convert("RGB"))
+        # Detect on a downscaled copy (owner-approved speed fix
+        # 2026-12-29): Haar on the full phone photo was ~0.9s
+        # locally, several seconds on Render free. ~480px wide
+        # finds the same face; box is scaled back up.
+        scale = min(1.0, 480.0 / max(img.size))
+        small = img.convert("RGB")
+        if scale < 1.0:
+            small = small.resize(
+                (max(1, round(img.width * scale)),
+                 max(1, round(img.height * scale))), Image.BILINEAR)
+        arr = np.array(small)
         gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
         cascade_path = os.path.join(
             cv2.data.haarcascades,
             "haarcascade_frontalface_default.xml")
-        cascade = cv2.CascadeClassifier(cascade_path)
-        faces = cascade.detectMultiScale(gray, scaleFactor=1.1,
-                                         minNeighbors=5,
-                                         minSize=(40, 40))
+        cascade = _haar_cascade(cascade_path)
+        faces = cascade.detectMultiScale(
+            gray, scaleFactor=1.1, minNeighbors=5,
+            minSize=(max(20, round(40 * scale)),
+                     max(20, round(40 * scale))))
     except Exception:
         return None  # e.g. OpenCV 5 dropped CascadeClassifier
     if len(faces) == 0:
         return None
     x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
-    return int(x), int(y), int(w), int(h)
+    inv = 1.0 / scale
+    return (round(x * inv), round(y * inv),
+            round(w * inv), round(h * inv))
+
+
+_haar = None
+
+
+def _haar_cascade(path):
+    """CascadeClassifier loads XML every call; cache it."""
+    global _haar
+    if _haar is None:
+        import cv2
+        _haar = cv2.CascadeClassifier(path)
+    return _haar
 
 
 def crop_to_aspect(img: Image.Image, target_w_mm: float,
@@ -503,9 +528,39 @@ def apply_background(img: Image.Image, bg: str) -> tuple[Image.Image, str]:
     if color is None:
         return img.convert("RGB"), "original (no change)"
     cut = refine_mask(remove_background(img))
+    return compose_background(cut, bg), f"{_bg_method} -> {bg}"
+
+
+def compose_background(cut: Image.Image, bg: str) -> Image.Image:
+    """Finished photo from a cached RGBA cutout: paste on the
+    exact selected colour. This is all a background tap does
+    now — no re-crop/enhance/segmentation (speed fix)."""
+    color = BACKGROUNDS[bg]
+    if color is None:
+        return cut.convert("RGB")
     base = Image.new("RGB", cut.size, color)
     base.paste(cut, mask=cut.split()[3])
-    return base, f"{_bg_method} -> {bg}"
+    return base
+
+
+# Working-size cap + cutout cache (owner-approved speed fix
+# 2026-12-29). Enhance/segmentation/refine run on at most
+# ~900px; the print cell is only 449x567px, so the sheet is
+# still rendered full-size (2480x3508) from the cached cutout.
+WORKING_MAX_PX = 900
+_CUTOUT_TTL = 2 * 3600
+_cutout_cache: dict = {}
+import threading as _threading
+_cutout_lock = _threading.Lock()
+
+
+def _cap_working(img: Image.Image) -> Image.Image:
+    if max(img.size) <= WORKING_MAX_PX:
+        return img
+    scale = WORKING_MAX_PX / max(img.size)
+    return img.resize((max(1, round(img.width * scale)),
+                       max(1, round(img.height * scale))),
+                      Image.LANCZOS)
 
 
 def auto_enhance(img: Image.Image) -> Image.Image:
@@ -522,12 +577,14 @@ def auto_enhance(img: Image.Image) -> Image.Image:
         import cv2
         import numpy as np
         arr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-        # 1) Light denoise only.
-        arr = cv2.fastNlMeansDenoisingColored(arr, None, 3, 3, 7, 21)
-        # 2) Mild spot smoothing, edge-preserving, low blend.
+        # 1) Mild spot smoothing, edge-preserving, low blend.
+        # fastNlMeansDenoisingColored removed (owner-approved
+        # speed fix 2026-12-29): it was ~93% of enhance time
+        # and, blended 0.4 toward the original, barely visible;
+        # bilateral smoothing keeps the face smooth.
         smooth = cv2.bilateralFilter(arr, 7, 30, 30)
         arr = cv2.addWeighted(arr, 0.8, smooth, 0.2, 0)
-        # 3) Slight unsharp for blur (no colour change).
+        # 2) Slight unsharp for blur (no colour change).
         blur = cv2.GaussianBlur(arr, (0, 0), 2.0)
         arr = cv2.addWeighted(arr, 1.15, blur, -0.15, 0)
         img = Image.fromarray(cv2.cvtColor(arr, cv2.COLOR_BGR2RGB))
@@ -677,12 +734,17 @@ def render_sheet(photo: Image.Image, layout: Layout, count: int,
     return page
 
 
-def save_pdf_exact(sheet: Image.Image, layout: Layout, path: str):
-    """Write a PDF whose page is exactly A4 (points), image full-bleed."""
+def save_pdf_exact(sheet: Image.Image, layout: Layout, path: str,
+                   jpeg: bytes | None = None):
+    """Write a PDF whose page is exactly A4 (points), image full-bleed.
+    jpeg: pre-encoded sheet JPEG to embed (speed fix: the sheet
+    was JPEG-encoded twice per preview, once for .jpg, once
+    for the PDF)."""
     # Minimal hand-written PDF: one page, one JPEG XObject.
-    buf = io.BytesIO()
-    sheet.save(buf, "JPEG", quality=95, dpi=(DPI, DPI))
-    jpeg = buf.getvalue()
+    if jpeg is None:
+        buf = io.BytesIO()
+        sheet.save(buf, "JPEG", quality=95, dpi=(DPI, DPI))
+        jpeg = buf.getvalue()
     pw_pt, ph_pt = mm_to_pt(layout.page_w_mm), mm_to_pt(layout.page_h_mm)
     objects = []
     objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
@@ -717,6 +779,50 @@ def save_pdf_exact(sheet: Image.Image, layout: Layout, path: str):
 
 
 # ---------------------------------------------------------------- main
+def _cutout_for(input_path: str, photo_w: float, photo_h: float,
+                enhance: bool, zoom: float, offset_y: float):
+    """RGBA cutout for one photo+framing, cached 2h.
+
+    Background colour is NOT part of the key: tapping another
+    colour reuses this cutout and only re-composites (the big
+    speed win). Zoom/offset/preset/photo change = new key =
+    cache miss, exactly as it must be. Keyed by file CONTENT
+    hash, so re-uploads of the same photo also hit."""
+    import hashlib
+    import time
+    with open(input_path, "rb") as fh:
+        digest = hashlib.sha256(fh.read()).hexdigest()
+    key = (digest, photo_w, photo_h, bool(enhance),
+           round(min(max(float(zoom), 0.7), 1.8), 4),
+           round(min(max(float(offset_y), -50.0), 50.0), 4))
+    now = time.time()
+    with _cutout_lock:
+        hit = _cutout_cache.get(key)
+        if hit and now - hit[4] < _CUTOUT_TTL:
+            return hit[0], hit[1], hit[2], hit[3], True
+        for old in [k for k, v in _cutout_cache.items()
+                    if now - v[4] >= _CUTOUT_TTL]:
+            del _cutout_cache[old]
+    img = ImageOps.exif_transpose(Image.open(input_path)).convert("RGB")
+    cropped, crop_method = crop_to_aspect(img, photo_w, photo_h,
+                                          zoom=zoom, offset_y=offset_y)
+    cropped = _cap_working(cropped)
+    if enhance:
+        # Enhance BEFORE background replacement, so nothing
+        # tints the pure selected background colour; face
+        # colour stays natural (see auto_enhance).
+        cropped = auto_enhance(cropped)
+    cut = refine_mask(remove_background(cropped))
+    with _cutout_lock:
+        if len(_cutout_cache) >= 24:  # bound RAM on Render free
+            oldest = min(_cutout_cache,
+                         key=lambda k: _cutout_cache[k][4])
+            del _cutout_cache[oldest]
+        _cutout_cache[key] = (cut, cropped, crop_method,
+                              _bg_method, now)
+    return cut, cropped, crop_method, _bg_method, False
+
+
 def prepare_single_photo(input_path: str, preset: str, bg: str,
                          custom_mm=None, enhance: bool = True,
                          zoom: float = 1.0,
@@ -727,14 +833,16 @@ def prepare_single_photo(input_path: str, preset: str, bg: str,
     AI edit (owner 2026-12-29: system changes the background FIRST,
     then AI cleans leftover spots/halo the local cut missed)."""
     photo_w, photo_h = custom_mm if custom_mm else PRESETS[preset]
-    img = ImageOps.exif_transpose(Image.open(input_path)).convert("RGB")
-    cropped, crop_method = crop_to_aspect(img, photo_w, photo_h,
-                                          zoom=zoom, offset_y=offset_y)
-    if enhance:
-        # Enhance BEFORE background replacement, otherwise white
-        # balance tints the pure white/light-blue background.
-        cropped = auto_enhance(cropped)
-    with_bg, bg_method = apply_background(cropped, bg)
+    cut, cropped, crop_method, bg_method, cached = _cutout_for(
+        input_path, photo_w, photo_h, enhance, zoom, offset_y)
+    # 'original' = the untouched (enhanced) photo, never the
+    # cutout with alpha dropped.
+    with_bg = (cropped.convert("RGB") if bg == "original"
+               else compose_background(cut, bg))
+    if bg != "original":
+        bg_method = f"{bg_method} -> {bg}"
+    else:
+        bg_method = "original (no change)"
     cell = with_bg.resize((mm_to_px(photo_w), mm_to_px(photo_h)),
                           Image.LANCZOS)
     meta = {
@@ -746,6 +854,7 @@ def prepare_single_photo(input_path: str, preset: str, bg: str,
         "zoom": min(max(float(zoom), 0.7), 1.8),
         "offset_y": min(max(float(offset_y), -50.0), 50.0),
         "enhance": enhance,
+        "cutout_cached": cached,
     }
     return cell, meta
 
@@ -785,8 +894,11 @@ def layout_sheet_from_cell(cell: Image.Image, photo_w: float,
     sheet = render_sheet(cell, layout, count)
     pdf_path = out_prefix + ".pdf"
     jpg_path = out_prefix + ".jpg"
-    save_pdf_exact(sheet, layout, pdf_path)
-    sheet.save(jpg_path, "JPEG", quality=92, dpi=(DPI, DPI))
+    buf = io.BytesIO()
+    sheet.save(buf, "JPEG", quality=92, dpi=(DPI, DPI))
+    with open(jpg_path, "wb") as fh:
+        fh.write(buf.getvalue())
+    save_pdf_exact(sheet, layout, pdf_path, jpeg=buf.getvalue())
     return {
         "count": count,
         "layout": asdict(layout),
