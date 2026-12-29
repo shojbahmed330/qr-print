@@ -375,6 +375,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self.send_json({"error": str(exc)}, 400)
         except Exception:
+            import traceback; traceback.print_exc()
             return self.send_json({"error": "সমস্যা হয়েছে"}, 500)
 
     def do_POST(self):
@@ -408,6 +409,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self.send_json({"error": str(exc)}, 400)
         except Exception:
+            import traceback; traceback.print_exc()
             return self.send_json({"error": "সমস্যা হয়েছে"}, 500)
 
     def do_PUT(self):
@@ -419,6 +421,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self.send_json({"error": str(exc)}, 400)
         except Exception:
+            import traceback; traceback.print_exc()
             return self.send_json({"error": "সমস্যা হয়েছে"}, 500)
 
     do_PATCH = do_PUT
