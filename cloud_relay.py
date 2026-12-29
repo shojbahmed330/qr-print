@@ -181,8 +181,16 @@ def wait_job(shop_id: str, job_id: str,
             _cond.wait(min(left, 5))
 
 
+_last_cleanup = [0.0]
+
+
 def cleanup_expired(now: float | None = None) -> int:
+    # Throttled: scanning every job/upload on EVERY request
+    # added visible latency to background taps (speed fix).
     now = now or time.time()
+    if now - _last_cleanup[0] < 300:
+        return 0
+    _last_cleanup[0] = now
     removed = 0
     root = DATA / "jobs"
     if root.is_dir():
