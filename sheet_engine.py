@@ -509,47 +509,33 @@ def apply_background(img: Image.Image, bg: str) -> tuple[Image.Image, str]:
 
 
 def auto_enhance(img: Image.Image) -> Image.Image:
-    """Stronger local enhance for blurry/stained photos (owner
-    2026-12-29). All local/free, no API. Never reshapes the face:
-    denoise, mild spot smoothing (edge-preserving bilateral),
-    CLAHE contrast on lightness only, gentle white balance,
-    unsharp masking. Falls back to PIL-only if cv2 missing."""
+    """Very light local enhance (owner 2026-12-29: only the
+    background colour should change, face colour must stay
+    natural). Skin-tone preserving: NO white balance, NO CLAHE,
+    NO saturation/brightness/whitening — those shifted face
+    colour visibly (gray-world WB alone moved G/B ~+14).
+    Only gentle denoise + mild spot smoothing + slight unsharp,
+    blended back toward the original so tone stays put."""
     img = img.convert("RGB")
+    original = img
     try:
         import cv2
         import numpy as np
         arr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-        # 1) Denoise (grain / low-light noise).
-        arr = cv2.fastNlMeansDenoisingColored(arr, None, 5, 5, 7, 21)
-        # 2) Mild spot/stain smoothing: bilateral keeps edges (eyes,
-        #    hairline) while flattening small blotches. Blended 50%
-        #    so skin texture is not plastic.
-        smooth = cv2.bilateralFilter(arr, 7, 40, 40)
-        arr = cv2.addWeighted(arr, 0.65, smooth, 0.35, 0)
-        # 3) Contrast: CLAHE on L channel only (no colour shift).
-        lab = cv2.cvtColor(arr, cv2.COLOR_BGR2LAB)
-        l_ch, a_ch, b_ch = cv2.split(lab)
-        l_ch = cv2.createCLAHE(clipLimit=1.2,
-                               tileGridSize=(8, 8)).apply(l_ch)
-        arr = cv2.cvtColor(cv2.merge((l_ch, a_ch, b_ch)),
-                           cv2.COLOR_LAB2BGR)
-        # 4) Gentle gray-world white balance (yellow/green cast).
-        f = arr.astype("float32")
-        means = f.reshape(-1, 3).mean(axis=0)
-        gray = means.mean()
-        if gray > 0:
-            gains = np.clip(gray / np.maximum(means, 1), 0.85, 1.18)
-            f = np.clip(f * gains, 0, 255)
-            arr = f.astype("uint8")
-        # 5) Unsharp mask for blur.
+        # 1) Light denoise only.
+        arr = cv2.fastNlMeansDenoisingColored(arr, None, 3, 3, 7, 21)
+        # 2) Mild spot smoothing, edge-preserving, low blend.
+        smooth = cv2.bilateralFilter(arr, 7, 30, 30)
+        arr = cv2.addWeighted(arr, 0.8, smooth, 0.2, 0)
+        # 3) Slight unsharp for blur (no colour change).
         blur = cv2.GaussianBlur(arr, (0, 0), 2.0)
-        arr = cv2.addWeighted(arr, 1.35, blur, -0.35, 0)
+        arr = cv2.addWeighted(arr, 1.15, blur, -0.15, 0)
         img = Image.fromarray(cv2.cvtColor(arr, cv2.COLOR_BGR2RGB))
     except Exception:
         pass
-    img = ImageEnhance.Color(img).enhance(1.04)
-    img = ImageEnhance.Sharpness(img).enhance(1.1)
-    return img
+    img = ImageEnhance.Sharpness(img).enhance(1.05)
+    # Blend toward original: guarantees skin tone stays natural.
+    return Image.blend(original, img, 0.4)
 
 
 # ---------------------------------------------------------------- layout
