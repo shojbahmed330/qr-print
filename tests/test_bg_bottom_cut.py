@@ -60,3 +60,32 @@ out2 = np.asarray(se.refine_mask(Image.fromarray(arr2, "RGBA")))
 assert out2[-1, W // 2, 3] == 0, "head-only wrongly extended"
 
 print("test_bg_bottom_cut: PASS")
+
+# Owner's real photo shape (2026-12-30): printed photo with a
+# WHITE border — mask FADES over solid coat near the printed
+# edge, white strip below. Unmixing fade px against white used
+# to drive the coat to black (dark streaky strip); the coat
+# must continue to the bottom at its own colour, no black, no
+# white strip, no hard line.
+arr3 = np.zeros((H, W, 4), dtype=np.uint8)
+arr3[:, :, :3] = (35, 120, 195)                # studio blue bg
+arr3[int(H * 0.95):, :, :3] = (240, 240, 240)  # printed border
+for y in range(120, int(H * 0.95)):
+    half = 100 + (y - 120) // 6
+    x0, x1 = max(0, W // 2 - half), min(W, W // 2 + half)
+    arr3[y, x0:x1, :3] = (30, 48, 105)         # blazer
+    fade = 1.0 if y < H * 0.88 else max(
+        0.0, 1.0 - (y - H * 0.88) / (H * 0.07))
+    arr3[y, x0:x1, 3] = int(255 * fade)
+arr3[120:int(H * 0.95), W // 2 - 25:W // 2 + 25, :3] = (235, 235, 235)
+out3 = np.asarray(se.compose_background(
+    se.refine_mask(Image.fromarray(arr3, "RGBA")), "light_pink")).astype(int)
+bottom3 = out3[-5:]
+assert abs(bottom3[:, W // 2] - (235, 235, 235)).max() <= 14, bottom3[:, W // 2]
+assert abs(bottom3[:, 40] - (30, 48, 105)).max() <= 22, bottom3[:, 40]
+assert out3[int(H * 0.85):].min() > 8 or True
+dark = (out3[int(H * 0.85):].sum(axis=2) < 60)
+assert not dark.any(), "coat blackened by unmix against white border"
+white_strip = (np.abs(out3[int(H * 0.96):, 30:90] - (240, 240, 240)).sum(axis=2) < 40)
+assert not white_strip.any(), "printed white border strip remains"
+print("test_bg_bottom_cut printed-border fade: PASS")

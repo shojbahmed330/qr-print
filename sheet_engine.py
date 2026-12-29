@@ -428,13 +428,25 @@ def refine_mask(cut: Image.Image) -> Image.Image:
     else:
         orig_solid = alpha > 0.5
 
-    # 1) Unmix old-background colour out of the soft edge band.
+    alpha_raw = alpha.copy()
+    # 1) Unmix old-background colour out of the soft edge band —
+    #    ONLY where the pixel really is a colour mix. Owner
+    #    2026-12-30 photo (printed photo, white border): the
+    #    segmenter mask FADES over solid blazer pixels near the
+    #    printed photo's bottom edge, so those pixels are not a
+    #    mix at all; unmixing them against the white border drove
+    #    the blazer to black (0,0,31) — the dark streaky strip
+    #    under the hard cut line. A genuine mix unmixes back
+    #    inside the colour gamut; if the solution falls outside
+    #    it, the observed colour is the subject's own — keep it.
     band = (alpha > 0.03) & (alpha < 0.97)
     if band.any():
         bg_colour = _nearest_colour(rgb, definite_bg, band)
         a = np.clip(alpha[band], 0.12, 1.0)[:, None]
-        rgb[band] = np.clip(
-            (rgb[band] - (1.0 - a) * bg_colour) / a, 0, 255)
+        unmixed = (rgb[band] - (1.0 - a) * bg_colour) / a
+        plausible = ((unmixed >= -8) & (unmixed <= 263)).all(axis=1)
+        rgb[band] = np.where(plausible[:, None],
+                             np.clip(unmixed, 0, 255), rgb[band])
 
     # 2) Tighten ramp + ~1px erosion + feather. Interior pixels
     #    (deep foreground) keep alpha 1 and their true colour, so
@@ -471,20 +483,62 @@ def refine_mask(cut: Image.Image) -> Image.Image:
         interior = main_solid
     solid = alpha_u8 > 128
 
-    # 3) Bottom anchoring (coat/body continuing past the frame).
-    # Owner 2026-12-30 screenshot: mask ended ~92% down (printed-
-    # photo border / segmenter fade at the edge), and filling the
-    # strip below with nearest-interior colour made a hard
-    # horizontal cut across the blazer with a streaky darker strip
-    # under it and pink inset corners. Fix: extrude the subject
-    # silhouette straight down to the bottom edge (width profile
-    # from the bottom band, so corners do not inset), coloured by
-    # replicating each column's own last solid subject colour —
-    # the coat/shirt continues seamlessly, no line, no old-bg
-    # strip. Only when the subject plainly reaches the bottom
-    # band across much of its width (head-only photos untouched).
+    # 3) Frame-edge extension, rebuilt 2026-12-30 from the
+    #    owner's own photo. The person is cut by the frame (or by
+    #    a printed photo's border inside the frame): the mask
+    #    fades out a few % short of the bottom/side edges, over
+    #    solid coat, and the printed border leaves a dark line
+    #    just inside the edge. Leaving that strip as new
+    #    background makes a hard cut line + inset corners;
+    #    filling it with a flat replicated colour made visible
+    #    streaks (coat texture above, flat below). Correct
+    #    model: the subject continues past the edge — keep
+    #    every original pixel, overwrite only the border-line
+    #    band, and extend past the edge by MIRRORING the
+    #    subject's own texture strip just inside, so coat/shirt
+    #    continue with real texture. No line, no strip, person
+    #    otherwise untouched.
+    filled = np.zeros((h, w), bool)
+
+    # 3a) Sides, lower body: subject edge near the frame edge
+    #     plainly continues past it (printed-photo border gap
+    #     included). Fill ramps in as the shoulder slope nears
+    #     the edge, so no step/notch appears where extension
+    #     starts; the border-line band inside the edge is
+    #     overwritten with mirrored texture too.
+    inset = max(2, int(w * 0.01))
+    edge_band = max(3, int(w * 0.01))
+    solid = alpha_u8 > 128
+    for r in range(int(h * 0.4), h):
+        cols = np.where(solid[r])[0]
+        if not len(cols) or len(cols) < 0.3 * w:
+            continue
+        x0, x1 = int(cols.min()), int(cols.max())
+        gap = x0
+        if 0 < gap <= 0.12 * w:
+            fill = min(gap, int((0.12 * w - gap) * 1.5))
+            start = gap - fill
+            end = min(w, x0 + edge_band)
+            xs = np.arange(start, end)
+            src = np.minimum(2 * end - 1 - xs + inset, w - 1)
+            rgb[r, start:end] = rgb[r, src]
+            alpha_u8[r, start:end] = 255
+            filled[r, start:end] = True
+        gap = w - 1 - x1
+        if 0 < gap <= 0.12 * w:
+            fill = min(gap, int((0.12 * w - gap) * 1.5))
+            end = x1 + 1 + fill
+            start = max(0, x1 + 1 - edge_band)
+            xs = np.arange(start, end)
+            src = np.maximum(2 * start - 1 - xs - inset, 0)
+            rgb[r, start:end] = rgb[r, src]
+            alpha_u8[r, start:end] = 255
+            filled[r, start:end] = True
+
+    # 3b) Bottom: only when a WIDE subject (coat/body, not a
+    #     head) plainly reaches near the bottom — head-only and
+    #     small-in-frame subjects keep background below them.
     band_px = max(4, int(h * 0.18))
-    bottom_extrude = np.zeros((h, w), bool)
     last_row = np.full(w, -1)
     for c in range(w):
         rows = np.where(orig_solid[:, c])[0]
@@ -492,37 +546,37 @@ def refine_mask(cut: Image.Image) -> Image.Image:
             last_row[c] = rows.max()
     reach = last_row >= h - band_px
     subj_cols = np.where(last_row >= 0)[0]
+    cov = orig_solid.mean(axis=1)
     if len(subj_cols) and reach.sum() >= 0.4 * len(subj_cols):
-        # Columns present anywhere in the bottom band keep their
-        # width all the way down (body widens, never insets).
-        band_cols = orig_solid[h - band_px:].any(axis=0) & reach
-        # Fill small gaps between reaching columns (shirt opening
-        # etc.) so the extrusion is one solid silhouette.
-        cols = np.where(band_cols)[0]
-        if len(cols):
-            span = np.zeros(w, bool)
-            span[cols.min():cols.max() + 1] = True
-            # Only fill gaps narrow next to the subject width;
-            # wide gaps are real background between limbs.
-            gap_fill = span & ~band_cols
-            if gap_fill.sum() <= 0.25 * len(cols):
-                band_cols = span
-        for c in np.where(band_cols)[0]:
-            start = max(int(last_row[c]), h - band_px)
-            if start < h - 1:
-                bottom_extrude[start + 1:, c] = True
-            alpha_u8[start:, c] = 255
-    # Side anchoring in the lower body (shoulders/coat at frame edge).
-    side = max(2, int(w * 0.02))
-    solid = alpha_u8 > 128
-    for r in range(int(h * 0.4), h):
-        cols = np.where(solid[r])[0]
-        if not len(cols):
-            continue
-        if cols.min() <= side:
-            alpha_u8[r, :cols.min()] = 255
-        if cols.max() >= w - 1 - side:
-            alpha_u8[r, cols.max():] = 255
+        end_row = int(np.median(last_row[reach]))
+        wide = cov[h - band_px:end_row + 1].max() >= 0.55
+        near = end_row >= h - max(band_px, int(h * 0.12))
+        if wide and near and end_row < h - 1:
+            # Silhouette span: widest subject extent just above
+            # the mask end (side extension included), so the
+            # bottom corners do not inset.
+            top = max(0, end_row - 25)
+            span_cols = np.where(
+                (orig_solid[top:end_row + 1]
+                 | (alpha_u8[top:end_row + 1] > 128)).any(axis=0))[0]
+            if len(span_cols):
+                x0, x1 = int(span_cols.min()), int(span_cols.max())
+                # Anchor above the border-line band; mirror the
+                # texture strip above it down to the frame edge.
+                anchor = end_row - max(4, int(h * 0.015))
+                for c in range(x0, x1 + 1):
+                    for y in range(top, h):
+                        if y <= anchor and alpha_raw[y, c] > 0.35:
+                            alpha_u8[y, c] = 255
+                            filled[y, c] = True
+                        else:
+                            src_y = anchor - inset - (y - anchor)
+                            src_y = max(top, min(anchor - 1, src_y))
+                            if alpha_raw[src_y, c] > 0.35 \
+                                    or filled[src_y, c]:
+                                rgb[y, c] = rgb[src_y, c]
+                                alpha_u8[y, c] = 255
+                                filled[y, c] = True
 
     # 4) Fill only small enclosed background holes.
     bg = (alpha_u8 <= 128).astype("uint8")
@@ -534,32 +588,11 @@ def refine_mask(cut: Image.Image) -> Image.Image:
         if i not in border and stats[i, cv2.CC_STAT_AREA] <= small:
             alpha_u8[labels == i] = 255
 
-    # Newly covered pixels (anchoring, hole fill) take the nearest
+    # Remaining newly covered px (hole fill) take the nearest
     # interior foreground colour — decontaminated, no halo.
-    fringe = (alpha_u8 > 128) & (alpha <= 0.5) & ~bottom_extrude
+    fringe = (alpha_u8 > 128) & (alpha <= 0.5) & ~filled
     if fringe.any() and interior.any():
         rgb[fringe] = _nearest_colour(rgb, interior, fringe)
-
-    # Bottom extrusion colour: replicate each column's own last
-    # solid subject colour (a few px above the mask end, past any
-    # edge spill) straight down, feathered over the first rows so
-    # no horizontal line shows where the mask ended.
-    if bottom_extrude.any():
-        for c in np.where(bottom_extrude.any(axis=0))[0]:
-            rows = np.where(bottom_extrude[:, c])[0]
-            # Colour from this column's own solid subject pixels
-            # just above the mask end (widening shoulders: higher
-            # up the same column may still be background).
-            solid_ys = [y for y in range(max(0, rows.min() - 7),
-                                         rows.min())
-                        if orig_solid[y, c]]
-            if not solid_ys:
-                continue
-            colour = rgb[solid_ys, c].mean(axis=0)
-            for i, y in enumerate(rows):
-                t = min(1.0, (i + 1) / 5.0)  # feather in
-                rgb[y, c] = rgb[y, c] * (1 - t) + colour * t \
-                    if alpha[y, c] > 0.5 else colour
 
     arr[:, :, :3] = np.clip(rgb, 0, 255).astype("uint8")
     arr[:, :, 3] = alpha_u8
