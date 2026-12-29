@@ -135,6 +135,7 @@
   <section class="step photoFlow">
     <h2><span class="num">২</span>ব্যাকগ্রাউন্ড বাছুন</h2>
     <div id="backgrounds"></div>
+    <div id="bgStatus" style="margin-top:10px;font-size:16px;font-weight:600;color:var(--green-d);min-height:1.2em"></div>
   </section>
 
   <section class="step photoFlow">
@@ -258,7 +259,8 @@ $("presets").addEventListener("change", e => {
     const pr = options.presets.find(x => x.id === e.target.value);
     if (pr && pr.width_mm)
       $("cropFrame").style.aspectRatio = pr.width_mm + "/" + pr.height_mm;
-    invalidatePreview();
+    if (imageData && !($("aiEdit") && $("aiEdit").checked)) runPreview();
+    else invalidatePreview();
   });
   // Background click must visibly change the preview (owner
   // 2026-12-29: demo click did nothing). Frame colour updates at
@@ -273,18 +275,23 @@ $("presets").addEventListener("change", e => {
   $("backgrounds").addEventListener("change", e => {
     $("cropFrame").style.background = BG_FRAME[e.target.value] || "#e8ede8";
     aiRequestId = null;  // new background = new approval needed
-    if (imageData && previewId && $("aiEdit") && $("aiEdit").checked) {
+    if (!imageData) {
+      $("bgStatus").textContent = "এই ব্যাকগ্রাউন্ড বাছা হয়েছে। ছবি দিলেই এই রঙে তৈরি হয়ে আসবে।";
+    } else if ($("aiEdit") && $("aiEdit").checked) {
       // AI edit is tied to the background it was made with:
       // a new background needs a NEW AI edit, never silent reuse
       // and never an automatic paid call. Customer presses again.
       invalidatePreview();
       msg("ব্যাকগ্রাউন্ড বদলেছেন। ভালো এডিট নতুন ব্যাকগ্রাউন্ডে আবার করতে \u201cছবি তৈরি করে দেখান\u201d চাপুন, দোকানের নতুন অনুমোদন লাগবে।");
-    } else if (imageData && previewId && !$("previewBtn").disabled)
-      $("previewBtn").click();  // regenerate sheet, new background
-    else
-      invalidatePreview();
+    } else {
+      // Owner 2026-12-29 phone test: tapping a background must
+      // change the photo at once (like the demo), even before
+      // any preview was made. Auto-regenerate, no extra button.
+      $("bgStatus").textContent = "ব্যাকগ্রাউন্ড বদলানো হচ্ছে, একটু অপেক্ষা করুন…";
+      runPreview();
+    }
   });
-$("quantities").addEventListener("change", invalidatePreview);
+$("quantities").addEventListener("change", () => { if (imageData && !($("aiEdit") && $("aiEdit").checked)) runPreview(); else invalidatePreview(); });
 
 function applyCropPreview() {
   const z = +$("zoom").value, o = +$("offsetY").value;
@@ -368,6 +375,7 @@ function onPhotoChosen(e) {
     $("printBtn").style.display = "none";
     $("sheet").style.display = "none";
     msg("");
+    runPreview();  // show the photo with chosen background at once
   };
   reader.readAsDataURL(f);
 }
@@ -425,10 +433,14 @@ async function waitForAiApproval() {
   throw new Error("অনুমোদনের অপেক্ষা শেষ। আবার চেষ্টা করুন।");
 }
 
-$("previewBtn").addEventListener("click", async () => {
+let previewBusy = false, previewPending = false;
+async function runPreview() {
   if (!imageData) return msg("আগে আপনার ছবি দিন।", "err");
+  if (previewBusy) { previewPending = true; return; }  // latest wins
+  previewBusy = true;
   $("previewBtn").disabled = true;
   msg("ছবি তৈরি হচ্ছে, একটু অপেক্ষা করুন…");
+  $("bgStatus").style.color = "var(--green-d)";
   try {
     const useAi = !!($("aiEdit") && $("aiEdit").checked);
     if (useAi) await waitForAiApproval();
@@ -451,9 +463,17 @@ $("previewBtn").addEventListener("click", async () => {
             " + ভালো এডিট ৳" + bn(d.ai_price_taka) + ")" : "")
       : "";
     msg(`${d.preset_label} — ${bn(d.count)}টা ছবি তৈরি${price}। ঠিক থাকলে প্রিন্ট চাপুন।`, "ok");
-  } catch (err) { msg(err.message, "err"); }
+    $("bgStatus").textContent = "ব্যাকগ্রাউন্ড বদলানো হয়েছে। নিচে তৈরি ছবি দেখুন।";
+  } catch (err) {
+    msg(err.message, "err");
+    $("bgStatus").textContent = err.message;
+    $("bgStatus").style.color = "var(--red)";
+  }
   $("previewBtn").disabled = false;
-});
+  previewBusy = false;
+  if (previewPending) { previewPending = false; runPreview(); }
+}
+$("previewBtn").addEventListener("click", runPreview);
 
 $("printBtn").addEventListener("click", async () => {
   if (!previewId) return msg("আগে ছবি তৈরি করে দেখুন।", "err");
