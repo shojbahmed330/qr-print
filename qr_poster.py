@@ -93,6 +93,15 @@ def make_poster(name: str, url: str, out_prefix: str,
     img = Image.new("RGB", (W, H), "white")
     d = ImageDraw.Draw(img)
     d.rectangle([0, 0, W, 520], fill=GREEN)
+    # FormPilot AI logo, top-left of the header band (shop name
+    # stays the shop's own, centred).
+    for cand in (Path(__file__).resolve().parent / "assets" / "logo.png",
+                 BASE / "assets" / "logo.png"):
+        if cand.is_file():
+            logo = Image.open(cand).convert("RGBA")
+            logo.thumbnail((300, 300))
+            img.paste(logo, (90, 110), logo)
+            break
     y = 110
     if name:
         y = centered(d, name, y, font(170), "white") + 40
@@ -127,6 +136,7 @@ def make_poster(name: str, url: str, out_prefix: str,
         y = centered(d, f"ভালো এডিট (AI) নিলে মাত্র +{bn(ai_price)} টাকা",
                      y, font(85), GREEN) + 55
     centered(d, url, y, font(64), (90, 90, 90))
+    centered(d, "FormPilot AI", H - 150, font(72), GREEN)
 
     out = Path(out_prefix)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -359,7 +359,54 @@ def make_poster_files(port: int) -> dict:
         ai_price=shop_config.ai_price(cfg) or None)
 
 
+def logo_data_uri() -> str:
+    """FormPilot AI logo for window headers (assets/logo.png;
+    bundled into the exe via the PyInstaller spec datas)."""
+    for cand in (Path(getattr(sys, "_MEIPASS", "")) / "assets" / "logo.png",
+                 Path(__file__).resolve().parent / "assets" / "logo.png",
+                 HOME / "assets" / "logo.png"):
+        try:
+            if cand.is_file():
+                return ("data:image/png;base64,"
+                        + base64.b64encode(cand.read_bytes()).decode())
+        except OSError:
+            pass
+    return ""
+
+
 # ------------------------------------------------------------------- GUI
+# Owner 2026-12-30: saved PIN/key/token fields show stars, not blank.
+SECRET_MASK = "••••••••"
+
+
+def _is_mask(value) -> bool:
+    """True if a secret field still holds only the display stars —
+    saving that must keep the real saved secret untouched."""
+    v = str(value or "").strip()
+    return bool(v) and set(v) <= {"•", "*", "●"}
+
+
+# pywebview injects window.pywebview.api ASYNC and fires
+# 'pywebviewready'. Calling pywebview.api straight from a page-load
+# <script> throws before the bridge exists — that was the blank
+# panel / blank settings / empty printer list on Windows
+# (2026-12-30). Every page must wait via ready() and surface
+# failures visibly instead of silently staying blank.
+BRIDGE_JS = """
+function ready(cb){
+ if(window.pywebview&&pywebview.api){cb();return;}
+ let done=false;
+ window.addEventListener('pywebviewready',()=>{if(!done){done=true;cb();}},{once:true});
+ setTimeout(()=>{if(!done&&window.pywebview&&pywebview.api){done=true;cb();}
+  else if(!done){done=true;showErr('App-এর ভেতরের যোগাযোগ তৈরি হয়নি। '+
+   'নিচের আবার চেষ্টা বাটন চাপুন, না হলে app বন্ধ করে আবার খুলুন।');}},8000);}
+function apiCall(name,...args){
+ return new Promise((resolve,reject)=>{
+  ready(()=>{try{pywebview.api[name](...args).then(resolve)
+   .catch(e=>{showErr('সমস্যা হয়েছে: '+e);reject(e);});}
+   catch(e){showErr('সমস্যা হয়েছে: '+e);reject(e);}});});}
+"""
+
 SHELL_HTML = """<!doctype html><html lang="bn"><head><meta charset="utf-8">
 <style>body{margin:0;font-family:sans-serif;display:flex;flex-direction:column;height:100vh}
 header{background:#166534;color:#fff;padding:8px 14px;display:flex;gap:10px;align-items:center}
@@ -367,44 +414,70 @@ header b{font-size:17px}header span{opacity:.85;font-size:13px}
 header button{margin-left:auto;background:#fff;color:#166534;border:0;
 border-radius:8px;padding:7px 14px;font-size:14px;cursor:pointer}
 header button+button{margin-left:0}
-iframe{flex:1;border:0;width:100%}</style></head><body>
-<header><b>ছবি প্রিন্ট — অপারেটর প্যানেল</b><span id="addr"></span>
-<button onclick="pywebview.api.open_qr()">QR পোস্টার</button>
-<button onclick="pywebview.api.open_settings()">Settings</button></header>
+iframe{flex:1;border:0;width:100%}
+#err{display:none;margin:18px auto;max-width:560px;background:#fef2f2;
+border:1px solid #fca5a5;border-radius:10px;padding:16px;color:#7f1d1d}
+#err button{background:#166534;color:#fff;border:0;border-radius:8px;
+padding:10px 20px;font-size:15px;cursor:pointer;margin-top:10px}</style></head><body>
+<header><img id="logo" alt="" style="width:34px;height:34px;border-radius:9px;background:#fff"><b>FormPilot AI — অপারেটর প্যানেল</b><span id="addr"></span>
+<button onclick="apiCall('open_qr')">QR পোস্টার</button>
+<button onclick="apiCall('open_settings')">Settings</button></header>
+<div id="err"><div id="errtext"></div>
+<button onclick="load()">আবার চেষ্টা করুন</button></div>
 <iframe id="panel"></iframe>
 <script>
-pywebview.api.info().then(i=>{
- document.getElementById('addr').textContent='Customer: '+i.customer_url;
- document.getElementById('panel').src=i.panel_url;});
+""" + BRIDGE_JS + """
+function showErr(t){errtext.textContent=t;err.style.display='block';}
+function load(){err.style.display='none';
+ apiCall('info').then(i=>{
+  document.getElementById('addr').textContent='Customer: '+i.customer_url;
+  if(i.logo)document.getElementById('logo').src=i.logo;
+  document.getElementById('panel').src=i.panel_url;});}
+load();
 </script></body></html>"""
 
 SETTINGS_HTML = """<!doctype html><html lang="bn"><head><meta charset="utf-8">
-<style>body{font-family:sans-serif;margin:22px;color:#1c2a1e}
+<style>body{margin:0;font-family:sans-serif;color:#1c2a1e;background:#f4f8f5}
+.wrap{max-width:720px;margin:0 auto;padding:26px 22px 40px;background:#fff;
+min-height:100vh;box-sizing:border-box}
 label{display:block;margin:14px 0 4px;font-weight:600}
 input,select{width:100%;padding:9px;font-size:15px;border:1px solid #bbb;
 border-radius:8px;box-sizing:border-box}
 button{background:#166534;color:#fff;border:0;border-radius:8px;
 padding:11px 22px;font-size:15px;cursor:pointer;margin-top:18px}
 small{color:#555}.row{display:flex;gap:10px;align-items:center;margin-top:14px}
-.row input{width:auto}</style></head><body>
-<h2>Settings</h2><div id="msg"></div>
+.row input{width:auto}
+#msg{color:#7f1d1d;font-weight:600;white-space:pre-wrap}</style></head><body>
+<div class="wrap">
+<div style="display:flex;align-items:center;gap:12px"><img id="logo" alt="" style="width:46px;height:46px;border-radius:12px"><h2 style="margin:0">FormPilot AI — Settings</h2></div><div id="msg"></div>
 <label>দোকানের নাম</label><input id="shop_name">
 <label>দোকানের PIN (AI অনুমোদনের জন্য)</label>
-<input id="shop_pin" type="password" placeholder="বসানো থাকলে ফাঁকা রাখুন">
+<input id="shop_pin" type="password" placeholder="PIN বসান">
+<div class="row"><input type="checkbox" id="clear_shop_pin">
+<label style="margin:0">PIN মুছে ফেলুন</label></div>
 <label>AI provider</label><select id="ai_provider">
 <option value="openai">OpenAI (আমার OpenAI key আছে)</option>
 <option value="openrouter">OpenRouter</option></select>
 <label>OpenAI API key (এখানে paste করুন)</label>
-<input id="openai_key" type="password" placeholder="বসানো থাকলে ফাঁকা রাখুন">
+<input id="openai_key" type="password" placeholder="key বসান">
+<div class="row"><input type="checkbox" id="clear_openai_key">
+<label style="margin:0">OpenAI key মুছে ফেলুন</label></div>
 <label>OpenAI model (ফাঁকা = gpt-image-1)</label><input id="openai_model">
 <label>OpenRouter key</label>
-<input id="openrouter_key" type="password" placeholder="বসানো থাকলে ফাঁকা রাখুন">
+<input id="openrouter_key" type="password" placeholder="key বসান">
+<div class="row"><input type="checkbox" id="clear_openrouter_key">
+<label style="margin:0">OpenRouter key মুছে ফেলুন</label></div>
 <label>OpenRouter model (ফাঁকা = default)</label><input id="openrouter_model">
 <label>Cloud URL (customer নিজের internet-এ scan করবে; ফাঁকা = শুধু দোকানের WiFi)</label>
 <input id="cloud_url" placeholder="https://...">
 <label>Cloud shop ID</label><input id="cloud_shop_id">
 <label>Cloud pairing token</label>
-<input id="cloud_token" type="password" placeholder="বসানো থাকলে ফাঁকা রাখুন">
+<input id="cloud_token" type="password" placeholder="token বসান">
+<div class="row"><input type="checkbox" id="clear_cloud_token">
+<label style="margin:0">Pairing token মুছে ফেলুন</label></div>
+<small>তারকা (••••) দেখালে বোঝায় আগেরটা save আছে; ওভাবেই Save করলে
+আগেরটাই থাকবে। নতুন লিখলে নতুনটা বসবে, মুছতে চাইলে উপরের
+"মুছে ফেলুন"-এ টিক দিন।</small>
 <label>ছবির দাম (টাকা) — ৪টা / ৮টা / ১২টা</label>
 <div class="row"><input id="price_4" type="number"><input id="price_8" type="number"><input id="price_12" type="number"></div>
 <label>ছবির দাম (টাকা) — ১৬টা / ২০টা / ২৪টা</label>
@@ -416,6 +489,7 @@ small{color:#555}.row{display:flex;gap:10px;align-items:center;margin-top:14px}
 <label>ডকুমেন্ট রঙিন পৃষ্ঠাপ্রতি টাকা</label>
 <input id="doc_colour_price" type="number">
 <label>Printer</label><select id="printer"></select>
+<small id="printer_note"></small>
 <label>Port</label><input id="port" type="number">
 <div class="row"><input type="checkbox" id="autostart">
 <label style="margin:0">Computer চালু হলেই app চালু হবে</label></div>
@@ -423,52 +497,91 @@ small{color:#555}.row{display:flex;gap:10px;align-items:center;margin-top:14px}
 <label style="margin:0">Close চাপলে tray-তে যাবে (বন্ধ হবে না)</label></div>
 <small id="secret_state"></small><br>
 <button onclick="save()">Save</button>
+</div>
 <script>
-let cur={};
-pywebview.api.get_settings().then(s=>{cur=s;
+""" + BRIDGE_JS + """
+function showErr(t){msg.textContent=t;}
+const MASK='••••••••';
+function fillPrinters(s){
+ const sel=document.getElementById('printer');
+ if(s.printer_error){sel.innerHTML='<option value="">printer তালিকা পড়া যায়নি</option>';
+  printer_note.textContent='সমস্যা: '+s.printer_error;return;}
+ if(!s.printers||!s.printers.length){
+  sel.innerHTML='<option value="">এই computer-এ printer বসানো নেই</option>';
+  printer_note.textContent='Windows Settings > Bluetooth and devices > '+
+   'Printers and scanners থেকে printer যোগ করে app আবার খুলুন।';return;}
+ printer_note.textContent='';
+ sel.innerHTML='<option value="">— printer বাছুন —</option>'+
+  s.printers.map(p=>`<option ${p===s.printer?'selected':''}>${p}</option>`).join('');}
+function load(){apiCall('get_settings').then(s=>{if(s.logo)logo.src=s.logo;
  shop_name.value=s.shop_name||'';port.value=s.port;
  autostart.checked=!!s.autostart;minimize_to_tray.checked=!!s.minimize_to_tray;
  openrouter_model.value=s.openrouter_model||'';
  openai_model.value=s.openai_model||'';
  ai_provider.value=s.ai_provider||'openai';
  cloud_url.value=s.cloud_url||'';cloud_shop_id.value=s.cloud_shop_id||'';
+ shop_pin.value=s.pin_set?MASK:'';
+ openai_key.value=s.openai_key_set?MASK:'';
+ openrouter_key.value=s.key_set?MASK:'';
+ cloud_token.value=s.cloud_token_set?MASK:'';
  doc_bw_price.value=s.doc_bw_price_taka;
  [4,8,12,16,20,24].forEach(q=>document.getElementById('price_'+q).value=(s.prices_taka||{})[q]??'');
  ai_edit_price.value=s.ai_edit_price_taka;doc_colour_price.value=s.doc_colour_price_taka;
- const sel=document.getElementById('printer');
- sel.innerHTML='<option value="">— printer বাছুন —</option>'+
-  s.printers.map(p=>`<option ${p===s.printer?'selected':''}>${p}</option>`).join('');
+ fillPrinters(s);
  secret_state.textContent='PIN বসানো: '+(s.pin_set?'হ্যাঁ':'না')+
   ' · OpenAI key: '+(s.openai_key_set?'হ্যাঁ':'না')+
-  ' · OpenRouter key: '+(s.key_set?'হ্যাঁ':'না');});
-function save(){pywebview.api.save_settings({
+  ' · OpenRouter key: '+(s.key_set?'হ্যাঁ':'না')+
+  ' · Pairing token: '+(s.cloud_token_set?'হ্যাঁ':'না');});}
+load();
+function save(){const clear=[];
+ [['shop_pin',clear_shop_pin],['openai_key',clear_openai_key],
+  ['openrouter_key',clear_openrouter_key],['cloud_token',clear_cloud_token]]
+  .forEach(([n,c])=>{if(c.checked)clear.push(n);});
+ apiCall('save_settings',{
  shop_name:shop_name.value,shop_pin:shop_pin.value,
  openrouter_key:openrouter_key.value,openrouter_model:openrouter_model.value,
  ai_provider:ai_provider.value,openai_key:openai_key.value,
  openai_model:openai_model.value,cloud_url:cloud_url.value,
  cloud_shop_id:cloud_shop_id.value,cloud_token:cloud_token.value,
+ clear_secrets:clear,
  prices_taka:Object.fromEntries([4,8,12,16,20,24].map(q=>[q,parseFloat(document.getElementById('price_'+q).value)])),
  ai_edit_price_taka:parseFloat(ai_edit_price.value),
  doc_bw_price_taka:parseFloat(doc_bw_price.value),
  doc_colour_price_taka:parseFloat(doc_colour_price.value),
  printer:printer.value,port:parseInt(port.value)||8765,
  autostart:autostart.checked,minimize_to_tray:minimize_to_tray.checked
-}).then(r=>{msg.innerHTML='<b>'+r+'</b>';shop_pin.value='';openrouter_key.value='';openai_key.value='';cloud_token.value='';});}
+}).then(r=>{msg.style.color='#166534';msg.textContent=r;
+ [clear_shop_pin,clear_openai_key,clear_openrouter_key,clear_cloud_token]
+  .forEach(c=>c.checked=false);load();});}
 </script></body></html>"""
 
 QR_HTML = """<!doctype html><html lang="bn"><head><meta charset="utf-8">
-<style>body{font-family:sans-serif;text-align:center;margin:24px;color:#1c2a1e}
-img{width:320px;height:320px}button{background:#166534;color:#fff;border:0;
-border-radius:8px;padding:11px 22px;font-size:15px;cursor:pointer}</style>
-</head><body><h2>Customer QR</h2><img id="qr"><p id="url"></p>
-<p>এই QR-এর বড় পোস্টার (দামসহ) তৈরি করে print করে দোকানে লাগান।</p>
-<button onclick="pywebview.api.make_poster().then(r=>alert(r))">
-পোস্টার তৈরি করুন (PNG + PDF)</button>
-<script>pywebview.api.info().then(i=>{qr.src=i.qr;url.textContent=i.customer_url;});
+<style>body{margin:0;font-family:sans-serif;text-align:center;color:#1c2a1e;
+background:#f4f8f5}.wrap{max-width:560px;margin:0 auto;padding:24px;
+background:#fff;min-height:100vh;box-sizing:border-box}
+img#poster{width:100%;max-width:420px;border:1px solid #ddd;border-radius:8px}
+button{background:#166534;color:#fff;border:0;border-radius:8px;
+padding:11px 22px;font-size:15px;cursor:pointer}
+#msg{font-weight:600;color:#7f1d1d;white-space:pre-wrap}</style>
+</head><body><div class="wrap"><img id="logo" alt="" style="width:52px;height:52px;border-radius:13px"><h2>FormPilot AI — Customer QR পোস্টার</h2>
+<img id="poster" alt="পোস্টার"><p id="url"></p><div id="msg"></div>
+<p>এই পোস্টার print করে দোকানে লাগান।</p>
+<button onclick="make()">পোস্টার তৈরি করুন (PNG + PDF)</button>
+</div>
+<script>
+""" + BRIDGE_JS + """
+function showErr(t){msg.textContent=t;}
+function refresh(){apiCall('poster_preview').then(r=>{if(r.logo)logo.src=r.logo;
+ poster.src=r.img;url.textContent=r.url;});}
+function make(){apiCall('make_poster').then(r=>{
+ msg.style.color='#166534';msg.textContent=r;refresh();});}
+refresh();
 </script></body></html>"""
 
 WIZARD_HTML = """<!doctype html><html lang="bn"><head><meta charset="utf-8">
-<style>body{font-family:sans-serif;margin:26px;color:#1c2a1e;max-width:560px}
+<style>body{margin:0;font-family:sans-serif;color:#1c2a1e;background:#f4f8f5}
+.wrap{max-width:640px;margin:0 auto;padding:26px 22px 40px;background:#fff;
+min-height:100vh;box-sizing:border-box}
 h2{color:#166534}label{display:block;margin:14px 0 4px;font-weight:600}
 input,select{width:100%;padding:10px;font-size:15px;border:1px solid #bbb;
 border-radius:8px;box-sizing:border-box}
@@ -476,8 +589,11 @@ button{background:#166534;color:#fff;border:0;border-radius:8px;
 padding:12px 22px;font-size:15px;cursor:pointer;margin:16px 8px 0 0}
 button.alt{background:#fff;color:#166534;border:2px solid #166534}
 .step{background:#eef6f0;border-radius:10px;padding:4px 16px 16px;margin:14px 0}
-img{width:220px;height:220px}</style></head><body>
-<h2>প্রথমবার সেটআপ</h2>
+img#poster{width:100%;max-width:380px;display:block;margin:8px auto;
+border:1px solid #ddd;border-radius:8px;background:#fff}
+#msg,#poster_msg{font-weight:600;color:#7f1d1d;white-space:pre-wrap}</style>
+</head><body><div class="wrap">
+<div style="display:flex;align-items:center;gap:12px"><img id="logo" alt="" style="width:52px;height:52px;border-radius:13px"><div><h2 style="margin:0">FormPilot AI</h2><small>প্রথমবার সেটআপ</small></div></div>
 <p>একবারই করতে হবে। পরে Settings থেকে বদলানো যাবে।</p><div id="msg"></div>
 <div class="step"><h3>১. দোকান</h3>
 <label>দোকানের নাম</label><input id="shop_name" placeholder="যেমন: রহিম ফটো স্টুডিও">
@@ -491,36 +607,65 @@ img{width:220px;height:220px}</style></head><body>
 <label>API key এখানে paste করুন</label>
 <input id="api_key" type="password" placeholder="key শুধু এই computer-এই থাকবে">
 <small>Key কারো কাছে পাঠাবেন না, chat-এও না। এখানে paste করলেই
-এই computer-এ সুরক্ষিতভাবে save হবে।</small></div>
+এই computer-এ সুরক্ষিতভাবে save হবে। তারকা (••••) দেখালে আগের key
+save আছে, ওভাবেই থাকবে।</small></div>
 <div class="step"><h3>৩. Printer</h3>
 <label>কোন printer-এ ছবি print হবে?</label><select id="printer"></select>
-<small>Printer-এ A4 photo paper দিয়ে রাখুন।</small></div>
+<small id="printer_note">Printer-এ A4 photo paper দিয়ে রাখুন।</small></div>
 <div class="step"><h3>৪. Cloud (customer নিজের internet-এ scan করবে)</h3>
 <label>Cloud URL</label><input id="cloud_url" placeholder="https://...">
 <label>Cloud shop ID</label><input id="cloud_shop_id">
 <label>Cloud pairing token</label><input id="cloud_token" type="password">
 <small>Cloud না থাকলে ফাঁকা রাখুন — তখন customer-কে দোকানের
-WiFi-তে থাকতে হবে। Cloud বসালে নিজের mobile internet-এই হবে।</small></div>
+WiFi-তে থাকতে হবে। Cloud বসালে নিজের mobile internet-এই হবে।
+Cloud URL/shop ID বদলালেই নিচের পোস্টার নিজে থেকে বদলে যাবে।</small></div>
 <div class="step"><h3>৫. QR পোস্টার</h3>
-<img id="qr"><p id="url"></p>
+<img id="poster" alt="পোস্টার preview"><p id="url" style="text-align:center"></p>
 <button class="alt" onclick="poster()">পোস্টার তৈরি + print করুন</button>
-<small>Print করা পোস্টারটা দোকানে লাগান। Customer একই WiFi-তে
-থেকে QR scan করে ছবি দেবে।</small></div>
+<div id="poster_msg"></div>
+<small>Print করা পোস্টারটা দোকানে লাগান।</small></div>
 <button onclick="finish()">সেটআপ শেষ — প্যানেল খুলুন</button>
+</div>
 <script>
-pywebview.api.get_settings().then(s=>{
- shop_name.value=s.shop_name||'';
- printer.innerHTML='<option value="">— printer বাছুন —</option>'+
-  s.printers.map(p=>`<option ${p===s.printer?'selected':''}>${p}</option>`).join('');});
-pywebview.api.info().then(i=>{qr.src=i.qr;url.textContent=i.customer_url;});
+""" + BRIDGE_JS + """
+function showErr(t){msg.textContent=t;poster_msg.textContent=t;}
+const MASK='••••••••';
 function data(){return{shop_name:shop_name.value,shop_pin:shop_pin.value,
  ai_provider:ai_provider.value,api_key:api_key.value,printer:printer.value,
  cloud_url:cloud_url.value,cloud_shop_id:cloud_shop_id.value,
  cloud_token:cloud_token.value};}
-function poster(){pywebview.api.wizard_poster(data())
- .then(r=>msg.innerHTML='<b>'+r+'</b>');}
-function finish(){pywebview.api.finish_wizard(data())
- .then(r=>msg.innerHTML='<b>'+r+'</b>');}
+let previewTimer=null;
+function refreshPoster(){apiCall('poster_preview',data()).then(r=>{
+ poster.src=r.img;url.textContent=r.url;});}
+function queuePreview(){clearTimeout(previewTimer);
+ previewTimer=setTimeout(refreshPoster,700);}
+['cloud_url','cloud_shop_id','shop_name'].forEach(id=>
+ document.getElementById(id).addEventListener('input',queuePreview));
+apiCall('get_settings').then(s=>{if(s.logo)logo.src=s.logo;
+ shop_name.value=s.shop_name||'';
+ cloud_url.value=s.cloud_url||'';cloud_shop_id.value=s.cloud_shop_id||'';
+ if(s.pin_set)shop_pin.value=MASK;
+ if(s.cloud_token_set)cloud_token.value=MASK;
+ if(s.ai_provider)ai_provider.value=s.ai_provider;
+ if((s.ai_provider==='openrouter'&&s.key_set)||
+    (s.ai_provider!=='openrouter'&&s.openai_key_set))api_key.value=MASK;
+ if(s.printer_error){printer.innerHTML=
+   '<option value="">printer তালিকা পড়া যায়নি</option>';
+  printer_note.textContent='সমস্যা: '+s.printer_error;}
+ else if(!s.printers||!s.printers.length){
+  printer.innerHTML='<option value="">এই computer-এ printer বসানো নেই</option>';
+  printer_note.textContent='Windows Settings > Bluetooth and devices > '+
+   'Printers and scanners থেকে printer যোগ করে app আবার খুলুন। '+
+   'Printer ছাড়াও সেটআপ শেষ করা যাবে, পরে Settings থেকে বাছবেন।';}
+ else printer.innerHTML='<option value="">— printer বাছুন —</option>'+
+  s.printers.map(p=>`<option ${p===s.printer?'selected':''}>${p}</option>`).join('');
+ refreshPoster();});
+function poster(){poster_msg.style.color='#7f1d1d';poster_msg.textContent='';
+ apiCall('wizard_poster',data()).then(r=>{
+  poster_msg.style.color='#166534';poster_msg.textContent=r;
+  refreshPoster();});}
+function finish(){apiCall('finish_wizard',data()).then(r=>{
+ msg.style.color='#166534';msg.textContent=r;});}
 </script></body></html>"""
 
 
@@ -540,7 +685,7 @@ class Api:
 
     def info(self) -> dict:
         url = customer_url(self.engine.port)
-        return {"customer_url": url, "qr": qr_data_uri(url),
+        return {"customer_url": url, "qr": qr_data_uri(url), "logo": logo_data_uri(),
                 "panel_url": f"http://127.0.0.1:{self.engine.port}/queue",
                 "agent_status": self.engine.agent_status}
 
@@ -559,9 +704,17 @@ class Api:
         import shop_config
         cfg = load_desktop_config()
         status = apply_secrets_to_env()
-        return {"shop_name": shop_config.load().get("shop_name") or "",
+        # Distinguish "no printer installed" (empty list, no error)
+        # from "printer list could not be read" (error shown in UI).
+        printers, printer_error = [], ""
+        try:
+            printers = print_agent.list_printers()
+        except Exception as exc:  # noqa: BLE001
+            printer_error = str(exc)
+        return {"logo": logo_data_uri(),
+                "shop_name": shop_config.load().get("shop_name") or "",
                 "port": cfg["port"], "printer": cfg.get("printer") or "",
-                "printers": print_agent.list_printers(),
+                "printers": printers, "printer_error": printer_error,
                 "autostart": cfg["autostart"],
                 "minimize_to_tray": cfg["minimize_to_tray"],
                 "pin_set": status["shop_pin"],
@@ -619,9 +772,18 @@ class Api:
             shop["printer"] = cfg["printer"]
         shop_config.save(shop)
         secrets = {}
+        # Stars in a secret field = "already saved, unchanged":
+        # never overwrite the real secret with the mask. A newly
+        # typed value replaces it. Intentional clearing is only via
+        # the explicit clear_secrets list (Settings "মুছে ফেলুন"
+        # tick) — empty/masked fields alone never delete a secret.
+        clear = set(data.get("clear_secrets") or [])
         for name in ("shop_pin", "openrouter_key", "openai_key",
                      "cloud_token"):
-            if data.get(name):
+            if name in clear:
+                secrets[name] = ""
+                os.environ.pop(SECRET_ENV[name], None)
+            elif data.get(name) and not _is_mask(data[name]):
                 secrets[name] = data[name]
         for name in ("openrouter_model", "openai_model", "ai_provider"):
             if data.get(name) is not None:
@@ -631,7 +793,8 @@ class Api:
             for name, value in secrets.items():
                 if value:
                     os.environ[SECRET_ENV[name]] = value
-                elif name in ("openrouter_model", "openai_model"):
+                elif name in ("openrouter_model", "openai_model") \
+                        or name in clear:
                     os.environ.pop(SECRET_ENV[name], None)
         note = set_autostart(cfg["autostart"])
         return (f"Save হয়েছে। {note}। Port বদলালে app আবার চালু করুন।")
@@ -640,13 +803,37 @@ class Api:
         result = make_poster_files(self.engine.port)
         return f"পোস্টার তৈরি: {result['png']} আর {result['pdf']}"
 
+    def poster_preview(self, data: dict | None = None) -> dict:
+        """Actual poster image for the wizard/QR window. With wizard
+        data, saves it first so the QR uses the cloud URL
+        (cloud_url + /s/<shop_id>/) as soon as those fields are
+        filled; otherwise the local LAN URL. Returns a small JPEG
+        data URI (full A4 PNG is far too big for the bridge)."""
+        if data:
+            self._wizard_save(data)
+        result = make_poster_files(self.engine.port)
+        import io
+
+        from PIL import Image
+        img = Image.open(result["png"]).convert("RGB")
+        img.thumbnail((620, 877))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=82)
+        return {"img": "data:image/jpeg;base64,"
+                + base64.b64encode(buf.getvalue()).decode(),
+                "url": result["url"], "logo": logo_data_uri(), "png": result["png"],
+                "pdf": result["pdf"]}
+
     # ------------------------------------------------ first-run wizard
     def _wizard_save(self, data: dict) -> None:
         payload = dict(data)
         provider = data.get("ai_provider") or ""
-        if data.get("api_key") and provider == "openai":
+        # Masked stars = saved key unchanged; do not store the mask.
+        if data.get("api_key") and not _is_mask(data["api_key"]) \
+                and provider == "openai":
             payload["openai_key"] = data["api_key"]
-        elif data.get("api_key") and provider == "openrouter":
+        elif data.get("api_key") and not _is_mask(data["api_key"]) \
+                and provider == "openrouter":
             payload["openrouter_key"] = data["api_key"]
         payload.setdefault("port", self.engine.port)
         payload.setdefault("autostart", True)
@@ -668,7 +855,7 @@ class Api:
                 "হয়নি বলে print হয়নি, ফাইলটা print করে লাগান।")
 
     def finish_wizard(self, data: dict) -> str:
-        if not (data.get("shop_pin")
+        if not ((data.get("shop_pin") and not _is_mask(data["shop_pin"]))
                 or apply_secrets_to_env()["shop_pin"]):
             return "আগে দোকানের PIN বসান (ধাপ ১)।"
         self._wizard_save(data)
@@ -679,7 +866,7 @@ class Api:
         make_poster_files(self.engine.port)
         import webview
         panel = webview.create_window(
-            "ছবি প্রিন্ট — অপারেটর প্যানেল", html=SHELL_HTML,
+            "FormPilot AI — অপারেটর প্যানেল", html=SHELL_HTML,
             js_api=self, width=1180, height=820, min_size=(900, 600))
         _wire_window(self.engine, self, panel)
         if self.window is not None:
@@ -698,11 +885,11 @@ def run_gui(engine: Engine) -> None:
     api = Api(engine)
     if wizard_needed():
         window = webview.create_window(
-            "ছবি প্রিন্ট — প্রথমবার সেটআপ", html=WIZARD_HTML,
+            "FormPilot AI — প্রথমবার সেটআপ", html=WIZARD_HTML,
             js_api=api, width=640, height=900)
     else:
         window = webview.create_window(
-            "ছবি প্রিন্ট — অপারেটর প্যানেল", html=SHELL_HTML,
+            "FormPilot AI — অপারেটর প্যানেল", html=SHELL_HTML,
             js_api=api, width=1180, height=820, min_size=(900, 600))
         _wire_window(engine, api, window)
     api.window = window
@@ -745,7 +932,7 @@ def _start_tray(engine: Engine, api: Api, window):
         engine.stop()
         window.destroy()
 
-    icon = pystray.Icon(APP_NAME, img, "ছবি প্রিন্ট (চলছে)",
+    icon = pystray.Icon(APP_NAME, img, "FormPilot AI (চলছে)",
                         menu=pystray.Menu(
                             pystray.MenuItem("অপারেটর প্যানেল", show,
                                              default=True),

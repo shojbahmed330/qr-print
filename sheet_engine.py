@@ -239,18 +239,6 @@ def remove_background(img: Image.Image) -> Image.Image:
     return remove(img.convert("RGB"), session=_rembg_session)
 
 
-def _nearest_colour(rgb, source_mask, target_mask):
-    """Colour of the nearest source_mask pixel for each target pixel."""
-    import cv2
-    import numpy as np
-    _, nearest = cv2.distanceTransformWithLabels(
-        (~source_mask).astype("uint8"), cv2.DIST_L2, 5,
-        labelType=cv2.DIST_LABEL_PIXEL)
-    coords = np.argwhere(source_mask)
-    idx = np.clip(nearest[target_mask] - 1, 0, len(coords) - 1)
-    src = coords[idx]
-    return rgb[src[:, 0], src[:, 1]].astype("float32")
-
 
 def _remove_fragments(alpha_u8):
     """Drop leftover foreground fragments that are not the subject.
@@ -293,7 +281,9 @@ def _remove_fragments(alpha_u8):
     removed = np.zeros((h, w), bool)
 
     # Faint patches + solid components, at two thresholds.
-    for thresh, edge_frac, speck_frac in ((16, 0.01, 0.0),
+    # Tiny specks (<=0.05% of frame, e.g. a white border fleck
+    # in a corner, owner zoom 2026-12-30) go at any threshold.
+    for thresh, edge_frac, speck_frac in ((16, 0.01, 0.0005),
                                           (128, 0.03, 0.002)):
         n, labels, stats = components(alpha_u8 > thresh)
         if n <= 2:
@@ -361,46 +351,96 @@ def _remove_fragments(alpha_u8):
     return alpha_u8, main_solid, removed
 
 
+def _printed_rect(rgb):
+    """Inner rectangle of a printed photo with a light border,
+    or None. A photo-of-a-printed-photo has a near-uniform
+    light, low-saturation border strip on its sides; inside it
+    the studio background / coat / hair are saturated or dark,
+    so the border-like pixel fraction per column/row drops
+    sharply at the printed edge. Returns (x0, y0, x1, y1)
+    inclusive-exclusive, only when at least three sides show a
+    clear strip 3px..12% wide — normal photos return None and
+    are untouched."""
+    import numpy as np
+    sat = rgb.max(axis=2) - rgb.min(axis=2)
+    bright = rgb.mean(axis=2)
+    border = (bright > 150) & (sat < 45)
+    h, w = border.shape
+
+    def inset(frac, limit):
+        # Strip: outer columns mostly border-like, then a sharp
+        # sustained drop at the printed edge.
+        if frac[0] < 0.8:
+            return None
+        for i in range(3, limit):
+            if frac[i] < 0.5 and frac[i:i + 5].mean() < 0.35:
+                return i
+        return None
+
+    col = border.mean(axis=0)
+    row = border.mean(axis=1)
+    left = inset(col, int(w * 0.12))
+    right_i = inset(col[::-1], int(w * 0.12))
+    top = inset(row, int(h * 0.12))
+    bottom_i = inset(row[::-1], int(h * 0.12))
+    sides = [s is not None
+             for s in (left, right_i, top, bottom_i)]
+    if sum(sides) < 3:
+        return None
+    x0 = left or 0
+    y0 = top or 0
+    x1 = w - right_i if right_i else w
+    y1 = h - bottom_i if bottom_i else h
+    if x1 - x0 < w * 0.6 or y1 - y0 < h * 0.6:
+        return None
+    return x0, y0, x1, y1
+
+
 def refine_mask(cut: Image.Image) -> Image.Image:
-    """Protect the subject edge AND remove the old background's
-    colour halo (owner 2026-12-29: background change must not cut
-    hair/body, background must not enter hair/body, and no old
-    background colour may remain around neck/ears/hair — for ANY
-    photo, globally, not tuned to one picture).
+    """Minimal mask cleanup ONLY — the person is never edited.
 
-    Why the halo appeared: rembg's alpha edge is a soft band of
-    semi-transparent pixels whose RGB is a MIX of subject and old
-    background. Compositing that over a new background keeps the
-    old colour tinting the rim (blue/green spill at neck, ears,
-    hairline). Dilating the mask (the earlier approach) made it
-    worse by covering more contaminated pixels.
+    Owner 2026-12-30, rejecting the previous coat-extension
+    approach (mirrored/extrapolated coat fill, colour-matched
+    patching, decontamination darkening collar/armpit):
+    "তোমার তো এত কিছু এডিট করার দরকার নাই। মেইন বিষয় আমার
+    যে ছবিটা সেই ছবিটাকেই তুমি ব্যাকগ্রাউন্ড এর কালারটা
+    চেঞ্জ করবে। তাহলেই তো হয়।"
 
-    Global fix, no per-photo tuning:
-    1) Colour decontamination (unmixing): for every semi-
-       transparent pixel, estimate the local old-background colour
-       from the nearest definite-background pixel and solve
-       observed = a*subject + (1-a)*old_bg for the true subject
-       colour. Works for any background colour, solid or scenic.
-    2) Tighten the alpha ramp slightly and erode ~1px, then
-       feather: the outermost contaminated rim (where alpha is
-       saturated yet colour is still spilled) is dropped instead
-       of tinting the new background. ~1px at working resolution
-       does not visibly cut hair/ears/shoulders.
-    3) Edge anchoring: where the subject already reaches near the
-       bottom (or, in the lower body, near a side) it plainly
-       continues past the frame, so extend the mask to that edge
-       instead of leaving a strip of new background under the coat.
-       Only columns/rows whose mask is already within the band are
-       extended, so a head-only photo is untouched.
-    4) Small enclosed holes (background specks inside hair/body)
-       are filled; large pockets (e.g. between arm and body) are
-       not. Newly covered pixels take the nearest INTERIOR
-       foreground colour (already decontaminated), never the old
-       background colour.
-    5) Leftover fragments not part of the subject (e.g. a striped
-       remnant patch in a corner beside the coat) are removed
-       BEFORE anchoring, so anchoring cannot drag them to the
-       frame edge; anchoring then follows the subject only.
+    So: segment the person, composite the UNTOUCHED original
+    pixels over the new solid background colour. Where the
+    printed photo's white border was, the new background colour
+    simply shows. The subject is NEVER extended, mirrored,
+    extrapolated or recoloured, and no decontamination touches
+    subject colour (it blackened collar/armpit areas).
+
+    The only cleanup, none of which alters the person visibly:
+    1) Tighten the alpha ramp, erode ~2px at working size,
+       feather — drops the old-background-contaminated rim.
+       Owner zoom 2026-12-30: blue fringe remained above both
+       ears and a pale dotted fringe along the bottom with the
+       gentler ramp; this stronger ramp plus (2) removes it
+       without visibly cutting hair/ears/shoulders.
+    2) Old-background-colour fringe suppression, alpha only:
+       estimate the old background colour cluster(s) from
+       transparent pixels (studio colour + printed white
+       border), then fade alpha of semi-transparent pixels
+       whose colour is close to a cluster, and of boundary-
+       band pixels close to a saturated cluster (the ear-tip
+       blue). Subject RGB is never recoloured — no
+       decontamination, so collar/armpit cannot blacken.
+    3) Bottom fade cleanup: in the bottom 10% the segmenter
+       alpha fades over the printed border (pale dotted edge,
+       washed shirt bottom). Semi alpha there is dropped so
+       the coat/shirt edge ends cleanly on the new colour.
+    4) Remove leftover fragments that are not the subject
+       (e.g. a striped remnant patch in a corner beside the
+       coat, owner 2026-12-29) — background debris, not person.
+    5) Fill alpha of small holes fully enclosed by the subject
+       (segmenter specks inside hair/body) so new-background
+       dots do not show inside the person. The pixels shown
+       are the original photo pixels, unchanged; the silhouette
+       is not extended by a single pixel.
+    RGB is returned byte-identical to the input everywhere.
     """
     try:
         import cv2
@@ -411,174 +451,72 @@ def refine_mask(cut: Image.Image) -> Image.Image:
     rgb = arr[:, :, :3].astype("float32")
     alpha = arr[:, :, 3].astype("float32") / 255.0
     h, w = alpha.shape
-
-    definite_bg = alpha <= 0.05
-    definite_fg = alpha >= 0.95
-    if not definite_bg.any() or not definite_fg.any():
+    if not (alpha <= 0.05).any() or not (alpha >= 0.95).any():
         return cut
-    # Anchoring decisions come from the ORIGINAL mask's main
-    # subject component, before erosion shrinks edge columns/rows
-    # below the threshold — and excluding any separate fragment,
-    # so a corner patch cannot anchor itself to the frame edge.
-    _n, _labels, _stats, _ = cv2.connectedComponentsWithStats(
-        (alpha > 0.5).astype("uint8"), 8)
-    if _n > 1:
-        _main = 1 + int(np.argmax(_stats[1:, cv2.CC_STAT_AREA]))
-        orig_solid = _labels == _main
-    else:
-        orig_solid = alpha > 0.5
 
-    alpha_raw = alpha.copy()
-    # 1) Unmix old-background colour out of the soft edge band —
-    #    ONLY where the pixel really is a colour mix. Owner
-    #    2026-12-30 photo (printed photo, white border): the
-    #    segmenter mask FADES over solid blazer pixels near the
-    #    printed photo's bottom edge, so those pixels are not a
-    #    mix at all; unmixing them against the white border drove
-    #    the blazer to black (0,0,31) — the dark streaky strip
-    #    under the hard cut line. A genuine mix unmixes back
-    #    inside the colour gamut; if the solution falls outside
-    #    it, the observed colour is the subject's own — keep it.
-    band = (alpha > 0.03) & (alpha < 0.97)
-    if band.any():
-        bg_colour = _nearest_colour(rgb, definite_bg, band)
-        a = np.clip(alpha[band], 0.12, 1.0)[:, None]
-        unmixed = (rgb[band] - (1.0 - a) * bg_colour) / a
-        plausible = ((unmixed >= -8) & (unmixed <= 263)).all(axis=1)
-        rgb[band] = np.where(plausible[:, None],
-                             np.clip(unmixed, 0, 255), rgb[band])
-
-    # 2) Tighten ramp + ~1px erosion + feather. Interior pixels
-    #    (deep foreground) keep alpha 1 and their true colour, so
-    #    e.g. a blue coat on a blue background is not shifted.
-    alpha = np.clip((alpha - 0.06) / 0.88, 0.0, 1.0)
-    radius = 1 if min(h, w) < 900 else 2
+    # 1) Tighten ramp + erosion + feather. The ramp is STEEP
+    # (owner round 5, 2026-12-30): the segmenter alpha gradient
+    # is ~15px wide where the coat meets the printed photo's
+    # edge, and the gentler 0.25-0.85 ramp left that whole band
+    # semi-transparent — dark coat at 30-60% over a light new
+    # background reads as a grey/white border remnant along
+    # both coat sides, visible at normal size. A steep ramp
+    # centred near the segmenter's own 0.5 boundary keeps the
+    # silhouette where the segmenter put it while shrinking
+    # the semi-transparent band to ~2px.
+    alpha = np.clip((alpha - 0.40) / 0.20, 0.0, 1.0)
+    radius = 1
     kernel = cv2.getStructuringElement(
         cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
     alpha = cv2.erode(alpha, kernel)
-    alpha = cv2.GaussianBlur(alpha, (0, 0), 0.7)
-    alpha = np.clip(alpha, 0.0, 1.0)
-    alpha_u8 = np.round(alpha * 255).astype("uint8")
+    alpha = cv2.GaussianBlur(alpha, (0, 0), 0.5)
 
-    # 5) Remove corner/edge leftover fragments (not the subject),
-    #    then anchor from the subject mask only.
-    alpha_u8, main_solid, removed = _remove_fragments(alpha_u8)
-    if removed.any():
-        # A fragment bridged to the subject was part of the
-        # original main component; do not let its columns anchor
-        # (that would resurrect a strip where the patch was).
-        for c in range(w):
-            rem = np.where(removed[:, c])[0]
-            if not len(rem):
-                continue
-            rows = np.where(main_solid[:, c])[0]
-            if not len(rows) or rem.max() > rows.max():
-                orig_solid[:, c] = False
-    # Interior reference for fringe colour: solid pixels a few px
-    # inside the subject, safely past any spill or fragment.
-    interior = cv2.erode(main_solid.astype("uint8"),
-                         cv2.getStructuringElement(
-                             cv2.MORPH_ELLIPSE, (7, 7))) > 0
-    if not interior.any():
-        interior = main_solid
-    solid = alpha_u8 > 128
+    # 2) Old-background fringe suppression (alpha only).
+    low = rgb[alpha <= 0.02]
+    if len(low) >= 200:
+        bins = (low // 32).astype(int)
+        keys = bins[:, 0] * 64 + bins[:, 1] * 8 + bins[:, 2]
+        uniq, counts = np.unique(keys, return_counts=True)
+        clusters = []
+        for key, count in sorted(zip(uniq, counts),
+                                 key=lambda kv: -kv[1])[:3]:
+            if count < 0.05 * len(low):
+                break
+            clusters.append(np.median(low[keys == key], axis=0))
+        semi = (alpha > 0.02) & (alpha < 0.98)
+        solid = (alpha > 0.5).astype("uint8")
+        band = (cv2.dilate(solid, np.ones((11, 11), "uint8"))
+                - cv2.erode(solid, np.ones((11, 11), "uint8"))) > 0
+        for bg in clusters:
+            dist = np.sqrt(((rgb - bg) ** 2).sum(axis=2))
+            close = np.clip(1.0 - dist / 120.0, 0.0, 1.0)
+            alpha = np.where(semi, alpha * (1.0 - close), alpha)
+            # Boundary band: only saturated old-bg colours, so a
+            # white shirt edge is never eaten by a white border
+            # cluster; blue fringe at the ear tip is removed.
+            # At the frame's side edges any cluster counts: the
+            # printed white border strip beside the coat (and a
+            # corner fleck) sits there, a shirt never does.
+            edge_zone = np.zeros((h, w), bool)
+            edge_zone[:, :max(2, int(w * 0.06))] = True
+            edge_zone[:, -max(2, int(w * 0.06)):] = True
+            if bg.max() - bg.min() > 40:
+                alpha = np.where(band & (dist < 55),
+                                 alpha * (dist / 55.0), alpha)
+            alpha = np.where(edge_zone & (dist < 55),
+                             alpha * (dist / 55.0), alpha)
 
-    # 3) Frame-edge extension, rebuilt 2026-12-30 from the
-    #    owner's own photo. The person is cut by the frame (or by
-    #    a printed photo's border inside the frame): the mask
-    #    fades out a few % short of the bottom/side edges, over
-    #    solid coat, and the printed border leaves a dark line
-    #    just inside the edge. Leaving that strip as new
-    #    background makes a hard cut line + inset corners;
-    #    filling it with a flat replicated colour made visible
-    #    streaks (coat texture above, flat below). Correct
-    #    model: the subject continues past the edge — keep
-    #    every original pixel, overwrite only the border-line
-    #    band, and extend past the edge by MIRRORING the
-    #    subject's own texture strip just inside, so coat/shirt
-    #    continue with real texture. No line, no strip, person
-    #    otherwise untouched.
-    filled = np.zeros((h, w), bool)
+    # 3) Bottom fade cleanup, then a light feather.
+    bot = int(h * 0.90)
+    alpha[bot:] = np.where(alpha[bot:] < 0.55, 0.0, alpha[bot:])
+    alpha = cv2.GaussianBlur(alpha, (0, 0), 0.5)
+    alpha_u8 = np.round(np.clip(alpha, 0.0, 1.0) * 255).astype("uint8")
 
-    # 3a) Sides, lower body: subject edge near the frame edge
-    #     plainly continues past it (printed-photo border gap
-    #     included). Fill ramps in as the shoulder slope nears
-    #     the edge, so no step/notch appears where extension
-    #     starts; the border-line band inside the edge is
-    #     overwritten with mirrored texture too.
-    inset = max(2, int(w * 0.01))
-    edge_band = max(3, int(w * 0.01))
-    solid = alpha_u8 > 128
-    for r in range(int(h * 0.4), h):
-        cols = np.where(solid[r])[0]
-        if not len(cols) or len(cols) < 0.3 * w:
-            continue
-        x0, x1 = int(cols.min()), int(cols.max())
-        gap = x0
-        if 0 < gap <= 0.12 * w:
-            fill = min(gap, int((0.12 * w - gap) * 1.5))
-            start = gap - fill
-            end = min(w, x0 + edge_band)
-            xs = np.arange(start, end)
-            src = np.minimum(2 * end - 1 - xs + inset, w - 1)
-            rgb[r, start:end] = rgb[r, src]
-            alpha_u8[r, start:end] = 255
-            filled[r, start:end] = True
-        gap = w - 1 - x1
-        if 0 < gap <= 0.12 * w:
-            fill = min(gap, int((0.12 * w - gap) * 1.5))
-            end = x1 + 1 + fill
-            start = max(0, x1 + 1 - edge_band)
-            xs = np.arange(start, end)
-            src = np.maximum(2 * start - 1 - xs - inset, 0)
-            rgb[r, start:end] = rgb[r, src]
-            alpha_u8[r, start:end] = 255
-            filled[r, start:end] = True
+    # 2) Remove corner/edge leftover fragments (not the subject).
+    alpha_u8, _main_solid, _removed = _remove_fragments(alpha_u8)
 
-    # 3b) Bottom: only when a WIDE subject (coat/body, not a
-    #     head) plainly reaches near the bottom — head-only and
-    #     small-in-frame subjects keep background below them.
-    band_px = max(4, int(h * 0.18))
-    last_row = np.full(w, -1)
-    for c in range(w):
-        rows = np.where(orig_solid[:, c])[0]
-        if len(rows):
-            last_row[c] = rows.max()
-    reach = last_row >= h - band_px
-    subj_cols = np.where(last_row >= 0)[0]
-    cov = orig_solid.mean(axis=1)
-    if len(subj_cols) and reach.sum() >= 0.4 * len(subj_cols):
-        end_row = int(np.median(last_row[reach]))
-        wide = cov[h - band_px:end_row + 1].max() >= 0.55
-        near = end_row >= h - max(band_px, int(h * 0.12))
-        if wide and near and end_row < h - 1:
-            # Silhouette span: widest subject extent just above
-            # the mask end (side extension included), so the
-            # bottom corners do not inset.
-            top = max(0, end_row - 25)
-            span_cols = np.where(
-                (orig_solid[top:end_row + 1]
-                 | (alpha_u8[top:end_row + 1] > 128)).any(axis=0))[0]
-            if len(span_cols):
-                x0, x1 = int(span_cols.min()), int(span_cols.max())
-                # Anchor above the border-line band; mirror the
-                # texture strip above it down to the frame edge.
-                anchor = end_row - max(4, int(h * 0.015))
-                for c in range(x0, x1 + 1):
-                    for y in range(top, h):
-                        if y <= anchor and alpha_raw[y, c] > 0.35:
-                            alpha_u8[y, c] = 255
-                            filled[y, c] = True
-                        else:
-                            src_y = anchor - inset - (y - anchor)
-                            src_y = max(top, min(anchor - 1, src_y))
-                            if alpha_raw[src_y, c] > 0.35 \
-                                    or filled[src_y, c]:
-                                rgb[y, c] = rgb[src_y, c]
-                                alpha_u8[y, c] = 255
-                                filled[y, c] = True
-
-    # 4) Fill only small enclosed background holes.
+    # 3) Fill alpha of small enclosed holes only. Large pockets
+    #    (e.g. between arm and body) stay background.
     bg = (alpha_u8 <= 128).astype("uint8")
     n, labels, stats, _ = cv2.connectedComponentsWithStats(bg, 8)
     border = set(np.unique(np.concatenate(
@@ -588,14 +526,37 @@ def refine_mask(cut: Image.Image) -> Image.Image:
         if i not in border and stats[i, cv2.CC_STAT_AREA] <= small:
             alpha_u8[labels == i] = 255
 
-    # Remaining newly covered px (hole fill) take the nearest
-    # interior foreground colour — decontaminated, no halo.
-    fringe = (alpha_u8 > 128) & (alpha <= 0.5) & ~filled
-    if fringe.any() and interior.any():
-        rgb[fringe] = _nearest_colour(rgb, interior, fringe)
+    # 3b) Bottom-corner debris: semi-transparent border shadow
+    # beside the coat in the bottom corners survives as grey
+    # patches. Solid subject there is near-opaque; require
+    # high alpha in the corner zones only.
+    corner = np.zeros((h, w), bool)
+    corner[int(h * 0.78):, :max(2, int(w * 0.10))] = True
+    corner[int(h * 0.78):, -max(2, int(w * 0.10)):] = True
+    alpha_u8 = np.where(
+        corner,
+        np.round(np.clip((alpha_u8 / 255.0 - 0.80) / 0.20,
+                         0.0, 1.0) * 255).astype("uint8"),
+        alpha_u8)
 
-    arr[:, :, :3] = np.clip(rgb, 0, 255).astype("uint8")
-    arr[:, :, 3] = alpha_u8
+    # 4) Printed-photo border clip (owner round 5): alpha
+    # outside the printed inner rectangle is border/shadow
+    # debris, never person — the coat in the original photo
+    # ends AT the printed edge. Clipping there (after every
+    # blur) gives a sharp coat edge against the new colour
+    # instead of a grey semi-transparent strip, and removes
+    # corner specks. Nothing is extended: pixels inside the
+    # rectangle keep their original RGB and the segmenter's
+    # silhouette; only border-zone alpha is dropped.
+    rect = _printed_rect(rgb)
+    if rect is not None:
+        x0, y0, x1, y1 = rect
+        alpha_u8[:y0, :] = 0
+        alpha_u8[y1:, :] = 0
+        alpha_u8[:, :x0] = 0
+        alpha_u8[:, x1:] = 0
+
+    arr[:, :, 3] = alpha_u8  # RGB untouched, byte-identical
     return Image.fromarray(arr, "RGBA")
 
 

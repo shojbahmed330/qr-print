@@ -1,15 +1,13 @@
-"""Old-background halo / colour spill must be removed for ANY photo
-(owner 2026-12-29: globally accurate, not tuned to one picture;
-old colour was remaining around neck/ears/hair).
-
-Synthetic ground truth: subject colour F on old background B with a
-soft alpha ramp exactly as rembg produces (observed = a*F+(1-a)*B).
-After refine_mask + composite on a NEW background, edge pixels must
-match a*F+(1-a)*new — i.e. no trace of B. Tested over many
-subject/background colour pairs (skin, hair, blue coat on blue bg,
-white shirt, dark suit x blue/green/red/grey/yellow backgrounds),
-plus a scenic two-colour background, plus the real portrait source.
-"""
+"""Edge behaviour (owner 2026-12-30): NO decontamination and
+no recolouring — it darkened collar/armpit areas and the owner
+rejected all extra editing of the person. refine_mask must
+return the subject RGB byte-identical; only the alpha ramp is
+tightened/eroded ~1px and feathered, so the outermost
+old-background rim is dropped instead of tinting the new
+background. A faint old-colour fringe in the remaining soft
+edge band is accepted by the owner over any person editing.
+Synthetic soft-edge cutouts over many colour pairs plus the
+real portrait source."""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -34,20 +32,6 @@ def make_cut(fg, bg_left, bg_right=None):
     return Image.fromarray(arr, "RGBA"), alpha
 
 
-def halo_error(fg, bg, new=(248, 214, 222), bg_right=None):
-    cut, true_alpha = make_cut(fg, bg, bg_right)
-    refined = np.array(se.refine_mask(cut)).astype(float)
-    a = refined[:, :, 3:4] / 255.0
-    comp = a * refined[:, :, :3] + (1 - a) * np.array(new, float)
-    # Ideal composite uses the TRUE subject colour and the refined
-    # alpha (alpha itself may legitimately tighten/erode ~1px).
-    ideal = a * np.array(fg, float) + (1 - a) * np.array(new, float)
-    edge = (a[:, :, 0] > 0.02) & (a[:, :, 0] < 0.98)
-    assert edge.sum() > 100, "no edge band left"
-    err = np.abs(comp - ideal)[edge]
-    return err.mean(), np.percentile(err, 95)
-
-
 CASES = [
     # (subject, old background) — skin/hair/coat/shirt x many bgs
     ((198, 148, 118), (30, 110, 200)),    # skin on studio blue
@@ -63,19 +47,34 @@ CASES = [
 ]
 
 
+def check_untouched(fg, bg, bg_right=None):
+    cut, _true_alpha = make_cut(fg, bg, bg_right)
+    refined = np.array(se.refine_mask(cut))
+    # RGB byte-identical everywhere: no decontamination, no
+    # darkening of collar/armpit, no colour-matched patching.
+    assert (refined[:, :, :3] == np.array(cut)[:, :, :3]).all(), \
+        (fg, bg, "RGB altered")
+    a = refined[:, :, 3].astype(float) / 255.0
+    # Interior stays solid, far background stays transparent,
+    # and a soft edge band still exists (feather, not hard cut).
+    assert a[H // 2, W // 2] > 0.98, "interior not solid"
+    assert a[2, 2] == 0 and a[-3, -3] == 0, "background leaked"
+    edge = (a > 0.02) & (a < 0.98)
+    assert edge.sum() > 50, "edge feather lost"
+    # Alpha never grows beyond the segmenter's own mask by more
+    # than feathering: no extension of the silhouette.
+    orig_a = np.array(cut)[:, :, 3].astype(float) / 255.0
+    assert (a > 0.5).sum() <= (orig_a > 0.5).sum() + 0.01 * H * W, \
+        "silhouette extended"
+
+
 def synthetic():
-    worst = 0.0
     for fg, bg in CASES:
-        mean, p95 = halo_error(fg, bg)
-        worst = max(worst, p95)
-        print(f"fg{fg} bg{bg}: halo mean {mean:.1f} p95 {p95:.1f}")
-        assert mean < 6 and p95 < 18, (fg, bg, mean, p95)
-    # Scenic background: different colour each side (local estimate).
-    mean, p95 = halo_error((198, 148, 118), (30, 110, 200),
-                           bg_right=(50, 170, 80))
-    print(f"scenic two-colour bg: halo mean {mean:.1f} p95 {p95:.1f}")
-    assert mean < 6 and p95 < 18, (mean, p95)
-    print(f"synthetic halo: worst p95 {worst:.1f} (old code: ~40-90)")
+        check_untouched(fg, bg)
+        print(f"fg{fg} bg{bg}: RGB untouched, edge feathered")
+    check_untouched((198, 148, 118), (30, 110, 200),
+                    bg_right=(50, 170, 80))
+    print("scenic two-colour bg: RGB untouched")
 
 
 def portrait():

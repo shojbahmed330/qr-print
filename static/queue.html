@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>প্রিন্টের অর্ডার — দোকান</title>
+<title>FormPilot AI — অপারেটর প্যানেল</title>
+<link rel="icon" href="/static/logo.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -13,10 +14,18 @@
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hind Siliguri","Noto Sans Bengali",system-ui,sans-serif;
     background:var(--paper);color:var(--ink);line-height:1.55}
-  header{background:var(--green);color:#fff;padding:24px 16px 20px;text-align:center;
-    border-bottom:1px solid #14532d}
-  header h1{margin:0;font-size:26px}
-  main{max-width:780px;margin:0 auto;padding:20px 14px 48px}
+  header{background:linear-gradient(180deg,#177245,var(--green));color:#fff;
+    padding:18px 16px;border-bottom:3px solid var(--gold)}
+  .brand{max-width:880px;margin:0 auto;display:flex;align-items:center;gap:14px}
+  .brand img{width:52px;height:52px;border-radius:13px;background:#fff}
+  .brand h1{margin:0;font-size:25px;line-height:1.2}
+  .brand small{color:#d7ecdd;font-size:14px}
+  main{max-width:880px;margin:0 auto;padding:20px 14px 48px}
+  .empty{background:var(--card);border:1px dashed #b9cdbd;border-radius:16px;
+    padding:38px 18px;text-align:center;color:var(--muted)}
+  .empty img{width:64px;height:64px;border-radius:16px;opacity:.9}
+  .empty b{display:block;color:var(--ink);font-size:18px;margin:10px 0 4px}
+  #aiBox{border-left:6px solid var(--gold)}
   .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:11px;margin-bottom:16px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:16px;
     padding:16px 12px;text-align:center;box-shadow:var(--shadow)}
@@ -27,7 +36,7 @@
   .order img{width:84px;height:119px;object-fit:cover;border:1px solid var(--line);
     border-radius:9px;background:#fff}
   .meta{flex:1;font-size:16px;line-height:1.6}
-  .status{font-weight:700}
+  .status{font-weight:700;display:inline-block;padding:2px 12px;border-radius:999px;background:var(--soft)}
   .queued{color:#b45309}.printing{color:#1d4ed8}.done{color:var(--green-d)}.failed{color:var(--red)}
   small{color:var(--muted)}
   .btns{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
@@ -42,7 +51,7 @@
 </style>
 </head>
 <body>
-<header><h1>প্রিন্টের অর্ডার</h1></header>
+<header><div class="brand"><img src="/static/logo.svg" alt="FormPilot AI"><div><h1>FormPilot AI</h1><small>অপারেটর প্যানেল — প্রিন্টের অর্ডার</small></div></div></header>
 <main>
   <div class="summary" id="summary"></div>
   <div class="order" id="aiBox" style="display:block">
@@ -203,10 +212,14 @@ async function load() {
                 onclick="setStatus('${o.order_id}','failed')">সমস্যা</button>
             </div>
           </div></div>`).join("")
-      : "এখনো কোনো অর্ডার আসেনি।";
+      : `<div class="empty"><img src="/static/logo.svg" alt="">
+        <b>এখনো কোনো অর্ডার আসেনি</b>
+        Customer QR scan করে ছবি/ডকুমেন্ট দিলে অর্ডার এখানে নিজে থেকে আসবে।</div>`;
     document.querySelectorAll("img[data-thumb]").forEach(
       img => loadThumb(img, img.dataset.thumb));
-  } catch { document.getElementById("list").textContent = "লোড হয়নি।"; }
+  } catch { document.getElementById("list").innerHTML =
+      `<div class="empty"><b>অর্ডারের তালিকা লোড হয়নি</b>
+       PIN ঠিক আছে কিনা দেখুন, তারপর পেজটা আবার খুলুন।</div>`; }
 }
 load(); setInterval(load, 3000);
 </script>

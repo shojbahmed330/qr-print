@@ -17,7 +17,8 @@ base = os.path.abspath(".")
 # sets U2NET_HOME via a sitecustomize-free env in the .bat is NOT
 # possible for a double-clicked exe, so bundle under models/ and
 # point U2NET_HOME there from desktop_app if present (see README).
-datas = [(os.path.join(base, "static"), "static")]
+datas = [(os.path.join(base, "static"), "static"),
+         (os.path.join(base, "assets"), "assets")]
 model = os.path.join(os.path.expanduser("~"), ".rembg", "models",
                      "u2net_human_seg", "u2net_human_seg.onnx")
 if os.path.isfile(model):
@@ -51,6 +52,7 @@ exe = EXE(
     strip=False,
     upx=False,          # UPX breaks some onnxruntime DLLs
     console=False,      # no black console window for the operator
+    icon=os.path.join(base, "assets", "logo.ico"),  # FormPilot AI logo
     disable_windowed_traceback=False,
 )
 coll = COLLECT(

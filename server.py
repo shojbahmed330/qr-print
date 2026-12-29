@@ -368,6 +368,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/queue":
                 return self.send_file(STATIC / "queue.html",
                                       "text/html; charset=utf-8")
+            if path == "/static/logo.png":
+                return self.send_file(STATIC / "logo.png", "image/png")
+            if path == "/static/logo.svg":
+                return self.send_file(STATIC / "logo.svg",
+                                      "image/svg+xml")
             if path == "/api/options":
                 return self.send_json(options_payload())
             if path == "/api/queue":

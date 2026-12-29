@@ -1,5 +1,8 @@
-"""Background edge: coat/body must not be cut at the bottom/sides,
-background must not enter hair/body (owner 2026-12-29)."""
+"""Background edge (owner 2026-12-30): only the background
+colour changes. The person is never extended to a frame edge
+or recoloured; below/beside the subject the new background
+shows. Small enclosed holes are alpha-filled with the
+original pixels unchanged."""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -15,8 +18,11 @@ def synthetic():
     arr[40:180, 2:120, 3] = 255                    # ends 20px up
     arr[80:84, 60:64, 3] = 0                       # small hole
     out = np.array(se.refine_mask(Image.fromarray(arr, "RGBA")))
-    assert out[-1, 2:120, 3].mean() == 255, "bottom not anchored"
-    assert tuple(out[-1, 0, :3]) == (200, 30, 30), "old bg colour kept"
+    # No extension: subject ends at y=180, rows below stay
+    # transparent so the new background colour shows there.
+    assert out[-1, 2:120, 3].max() == 0, "subject extended to bottom"
+    # Person RGB byte-identical (no recolour/patching).
+    assert (out[:, :, :3] == arr[:, :, :3]).all(), "RGB altered"
     assert out[81, 61, 3] == 255, "small hole not filled"
     assert out[5, 80, 3] == 0 and out[100, 150, 3] == 0, "bg leaked"
     # Head-only subject ending mid-frame must NOT be extended.

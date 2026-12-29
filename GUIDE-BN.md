@@ -47,14 +47,17 @@ source package দেওয়া হয়েছে, নিজের Windows PC
 `.exe` তৈরি হবে:
 
 1. Python 3.12 বসান (python.org, "Add to PATH" টিক দিন)।
-2. Package-এর zip খুলুন।
-3. **`build_windows.bat`-এ double-click করুন।** নিজে নিজে
+2. **Microsoft Visual C++ Redistributable (x64) বসান** —
+   https://aka.ms/vs/17/release/vc_redist.x64.exe
+   (এটা না থাকলে app চালুতে onnxruntime DLL error আসবে।)
+3. Package-এর zip **Extract** করুন (zip-এর ভেতর থেকে চালাবেন না)।
+4. **`build_windows.bat`-এ double-click করুন।** নিজে নিজে
    দরকারি সব বসিয়ে `dist\PhotoPrintQR\PhotoPrintQR.exe` বানাবে।
-4. `dist\PhotoPrintQR` folder-টা দোকানের computer-এ copy করুন,
+5. `dist\PhotoPrintQR` folder-টা দোকানের computer-এ copy করুন,
    `.exe`-এর Desktop shortcut বানান।
-5. একই folder-এ **SumatraPDF.exe** রাখুন (free,
+6. একই folder-এ **SumatraPDF.exe** রাখুন (free,
    sumatrapdfreader.org) — ঠিক মাপে print-এর জন্য লাগবে।
-6. `.exe` double-click → প্রথমবার setup wizard আসবে:
+7. `.exe` double-click → প্রথমবার setup wizard আসবে:
    দোকানের নাম → PIN → AI key paste (OpenAI key থাকলে সেটাই;
    key শুধু এই computer-এই save হবে, কোথাও পাঠানো হবে না) →
    printer বাছাই → cloud তথ্য (নিচের ধাপ) → QR পোস্টার print।
