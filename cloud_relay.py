@@ -344,6 +344,80 @@ def cloud_preview(shop_id: str, meta: dict, payload: dict) -> dict:
     }
 
 
+def _decode_part(part, label=""):
+    import base64
+    name = str((part or {}).get("filename") or "")
+    raw = (part or {}).get("file") or ""
+    if "," in raw and raw.startswith("data:"):
+        raw = raw.split(",", 1)[1]
+    try:
+        blob = base64.b64decode(raw, validate=True)
+    except Exception:
+        raise ValueError(f"{label}ফাইলটা পড়া যাচ্ছে না। আবার দিন।") from None
+    return name, blob
+
+
+def cloud_doc_preview(shop_id: str, meta: dict, kind: str,
+                      payload: dict) -> dict | None:
+    """ID-card / JPG / PDF preview HERE in the cloud (owner bug
+    2026-12-29: 'ছবি দেখা হচ্ছে…' hung forever because preview
+    waited 55s for the shop PC, which was offline). Only Word
+    files still need the shop PC (Microsoft Word). Returns None
+    for Word so caller falls back to desktop job."""
+    import doc_print
+    folder = job_dir(shop_id, meta["job_id"])
+    folder.mkdir(parents=True, exist_ok=True)
+    files = []
+    if kind == "idcard/preview":
+        if not payload.get("front"):
+            raise ValueError("আইডি কার্ডের সামনের ছবি দিন।")
+        paths = []
+        for key, label in (("front", "সামনের "), ("back", "পেছনের ")):
+            if not payload.get(key):
+                paths.append(None); continue
+            name, blob = _decode_part(payload[key], label)
+            ext = doc_print.validate_document(name, blob)
+            if ext not in doc_print.IMAGE_EXTS:
+                raise ValueError(f"{label}শুধু JPG/PNG ছবি দিন।")
+            fp = folder / f"{key}{ext}"; fp.write_bytes(blob)
+            paths.append(fp); files.append(fp.name)
+        doc_print.idcard_to_a4_pdf(paths[0], paths[1],
+                                   folder / "document.pdf",
+                                   folder / "sheet.jpg")
+        result = {"doc_id": meta["job_id"], "filename": "আইডি কার্ড",
+                  "pages": 1, "notice": "",
+                  "preview_url": f"/s/{shop_id}/preview/{meta['job_id']}.jpg",
+                  "bw_rate_taka": 5, "colour_rate_taka": 20}
+        meta["cloud_doc"] = {"kind": "idcard", "files": files,
+                             "filename": "আইডি কার্ড", "pages": 1}
+        return result
+    name, blob = _decode_part(payload)
+    ext = doc_print.validate_document(name or "document.pdf", blob)
+    if ext in (".doc", ".docx"):
+        return None  # Word: shop PC + Microsoft Word
+    src = folder / f"source{ext}"; src.write_bytes(blob)
+    files.append(src.name)
+    if ext in doc_print.IMAGE_EXTS:
+        doc_print.image_to_a4_pdf(src, folder / "document.pdf",
+                                  folder / "sheet.jpg")
+        pages, preview = 1, f"/s/{shop_id}/preview/{meta['job_id']}.jpg"
+    else:  # PDF: page count in cloud, print on shop PC
+        shutil.copyfile(src, folder / "document.pdf")
+        try:
+            pages = doc_print.pdf_page_count(folder / "document.pdf")
+        except Exception:
+            raise ValueError("PDF ফাইলটা খোলা যাচ্ছে না। অন্য PDF দিন।") from None
+        preview = ""
+    meta["cloud_doc"] = {"kind": "image" if ext in doc_print.IMAGE_EXTS
+                         else "document", "files": files,
+                         "filename": Path(name).name, "pages": pages,
+                         "ext": ext}
+    return {"doc_id": meta["job_id"], "filename": Path(name).name,
+            "pages": pages, "notice": "", "preview_url": preview,
+            "bw_rate_taka": 5, "colour_rate_taka": 20}
+
+
+
 # ------------------------------------------------------------------ HTTP
 class Handler(BaseHTTPRequestHandler):
     server_version = "PhotoPrintCloud/1"
@@ -592,6 +666,36 @@ class Handler(BaseHTTPRequestHandler):
                                     _b64.b64encode(
                                         _path.read_bytes()).decode())
         meta = create_job(shop_id, kind, payload)
+        if kind in ("doc/preview", "idcard/preview"):
+            try:
+                result = cloud_doc_preview(shop_id, meta, kind, payload)
+            except ValueError as exc:
+                meta.update(status="failed", error=str(exc)); save_job(meta)
+                return self.send_json({"error": str(exc)}, 400)
+            except Exception:
+                import traceback; traceback.print_exc()
+                meta.update(status="failed", error="ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।")
+                save_job(meta)
+                return self.send_json({"error": meta["error"]}, 500)
+            if result is not None:
+                meta.update(status="done", result=result)
+                meta["payload"] = {}  # files on disk, keep job small
+                save_job(meta)
+                return self.send_json(api().apply_settings_to_result(
+                    shop_id, kind, result))
+            # Word file: needs shop PC. Fail fast in Bangla if
+            # offline instead of hanging on 'ফাইল দেখা হচ্ছে…'.
+            if time.time() - _agent_seen.get(shop_id, 0) >= 90:
+                msg = ("Word ফাইল print করতে দোকানের computer চালু "
+                       "থাকতে হবে। এখন বন্ধ আছে — দোকানে বলুন, "
+                       "বা PDF করে দিন।")
+                meta.update(status="failed", error=msg); save_job(meta)
+                return self.send_json({"error": msg}, 503)
+        if kind == "doc/print":
+            prev = load_job(shop_id, str(payload.get("doc_id") or ""))
+            if prev and prev.get("cloud_doc"):
+                payload = {**payload, "cloud_doc": prev["cloud_doc"]}
+                meta["payload"] = payload; save_job(meta)
         if kind == "preview" and not payload.get("ai_edit"):
             # Cloud preview (owner bug 2026-12-29: background
             # change / 'ছবি তৈরি করে দেখান' did nothing while the

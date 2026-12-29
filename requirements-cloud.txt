@@ -5,3 +5,4 @@ pillow>=10.0
 numpy>=1.26
 opencv-python-headless>=4.8,<5
 ai-edge-litert>=2.5
+pypdf>=4.0

@@ -568,7 +568,7 @@ class ApiV1:
             result = {**result, "photo_price_taka": photo,
                       "ai_price_taka": ai,
                       "price_taka": (photo or 0) + ai}
-        elif kind == "doc/preview":
+        elif kind in ("doc/preview", "idcard/preview"):
             result = {**result,
                       "bw_rate_taka": settings["doc_bw_price_taka"],
                       "colour_rate_taka":

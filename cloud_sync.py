@@ -100,6 +100,37 @@ class CloudSync:
                 sheet_jpg).decode()
         self._cloud("POST", f"/api/agent/jobs/{job_id}/result", payload)
 
+
+    def _cloud_file(self, job_id: str, name: str) -> bytes:
+        req = urllib.request.Request(
+            f"{self.cloud}/api/agent/jobs/{job_id}/file/{name}",
+            headers={"Authorization": f"Bearer {self.token}",
+                     "X-Shop-Id": self.shop_id})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.read()
+
+    def _recreate_cloud_doc(self, cloud_doc_id: str, info: dict):
+        """Preview was made in the cloud (shop PC offline then);
+        download originals and recreate locally for printing."""
+        parts = {}
+        for name in info.get("files", []):
+            blob = self._cloud_file(cloud_doc_id, name)
+            parts[name] = {"filename": name, "file":
+                "data:application/octet-stream;base64," +
+                base64.b64encode(blob).decode()}
+        if info.get("kind") == "idcard":
+            front = next((v for k, v in parts.items()
+                          if k.startswith("front")), None)
+            back = next((v for k, v in parts.items()
+                         if k.startswith("back")), None)
+            return self._local("POST", "/api/idcard/preview",
+                               {"front": front, "back": back})
+        only = next(iter(parts.values()), None)
+        if only:
+            only = {**only, "filename":
+                    info.get("filename") or only["filename"]}
+        return self._local("POST", "/api/doc/preview", only or {})
+
     def handle_job(self, job: dict) -> None:
         kind, job_id, payload = job["kind"], job["job_id"], job["payload"]
         try:
@@ -170,8 +201,20 @@ class CloudSync:
             elif kind in ("doc/preview", "doc/print", "idcard/preview"):
                 payload = dict(payload)
                 if kind == "doc/print":
-                    payload["doc_id"] = self.state["previews"].get(
-                        payload.get("doc_id"), payload.get("doc_id"))
+                    cloud_doc_id = payload.get("doc_id")
+                    local_id = self.state["previews"].get(cloud_doc_id)
+                    if not local_id and payload.get("cloud_doc"):
+                        code, data = self._recreate_cloud_doc(
+                            cloud_doc_id, payload["cloud_doc"])
+                        if code != 200:
+                            self._result(job_id,
+                                         error=data.get("error"))
+                            return
+                        local_id = data["doc_id"]
+                        self.state["previews"][cloud_doc_id] = local_id
+                        self._save_state()
+                    payload["doc_id"] = local_id or cloud_doc_id
+                    payload.pop("cloud_doc", None)
                 code, data = self._local("POST", f"/api/{kind}", payload)
                 sheet = None
                 if code == 200 and kind in ("doc/preview", "idcard/preview"):

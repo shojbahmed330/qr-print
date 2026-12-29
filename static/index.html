@@ -662,6 +662,35 @@ $("chooseId").addEventListener("click", () => showFlow("id"));
 document.querySelectorAll(".photoFlow,.docFlow,.idFlow").forEach(
   el => el.style.display = "none");
 
+
+// Shrink phone photos to max 2000px before upload (ID/JPG print
+// hung on 'ছবি দেখা হচ্ছে…' uploading multi-MB camera files).
+async function shrinkImageFile(file) {
+  if (!/^image\/(jpeg|png)$/.test(file.type) ||
+      !window.createImageBitmap) return null;
+  try {
+    const bmp = await createImageBitmap(file,
+      {imageOrientation: "from-image"});
+    const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    if (scale >= 1 && file.size < 1500000) return null;
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * scale);
+    c.height = Math.round(bmp.height * scale);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.9);
+  } catch (e) { return null; }
+}
+async function fetchTimeout(url, opts, ms) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms || 45000);
+  try { return await fetch(url, {...opts, signal: ctl.signal}); }
+  catch (e) {
+    throw new Error(e.name === "AbortError"
+      ? "অনেক সময় লাগছে। internet দেখে আবার চেষ্টা করুন।"
+      : "internet-এ সমস্যা। আবার চেষ্টা করুন।");
+  } finally { clearTimeout(t); }
+}
+
 // ---- document printing ----
 let docId = null, docPages = 0, docRates = {bw: 5, colour: 20};
 function docPriceShow() {
@@ -692,11 +721,12 @@ $("docFile").addEventListener("change", async () => {
     return;
   }
   $("docMsg").textContent = "ফাইল দেখা হচ্ছে…";
-  const data = await new Promise(res => {
+  const shrunk = await shrinkImageFile(file);
+  const data = shrunk || await new Promise(res => {
     const r = new FileReader();
     r.onload = () => res(r.result); r.readAsDataURL(file);});
   try {
-    const r = await fetch(apiUrl("/doc/preview"), {method: "POST",
+    const r = await fetchTimeout(apiUrl("/doc/preview"), {method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({filename: file.name, file: data})});
     const d = await r.json();
@@ -754,10 +784,12 @@ function idPriceShow() {
 async function readFilePart(input) {
   const file = input.files[0];
   if (!file) return null;
-  const data = await new Promise(res => {
+  const shrunk = await shrinkImageFile(file);
+  const data = shrunk || await new Promise(res => {
     const r = new FileReader();
     r.onload = () => res(r.result); r.readAsDataURL(file);});
-  return {filename: file.name, file: data};
+  return {filename: shrunk ? file.name.replace(/\.png$/i, ".jpg")
+                           : file.name, file: data};
 }
 async function idPreviewLoad() {
   if (!$("idFront").files[0]) return;
@@ -765,7 +797,7 @@ async function idPreviewLoad() {
   try {
     const body = {front: await readFilePart($("idFront")),
                   back: await readFilePart($("idBack"))};
-    const r = await fetch(apiUrl("/idcard/preview"), {method: "POST",
+    const r = await fetchTimeout(apiUrl("/idcard/preview"), {method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify(body)});
     const d = await r.json();
