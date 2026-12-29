@@ -136,6 +136,7 @@
     <h2><span class="num">২</span>ব্যাকগ্রাউন্ড বাছুন</h2>
     <div id="backgrounds"></div>
     <div id="bgStatus" style="margin-top:10px;font-size:16px;font-weight:600;color:var(--green-d);min-height:1.2em"></div>
+    <img id="bgPreview" alt="ব্যাকগ্রাউন্ড বদলানো ছবি" style="display:none;width:100%;max-width:320px;height:auto;margin:12px auto 0;border:1px solid var(--line);border-radius:12px">
   </section>
 
   <section class="step photoFlow">
@@ -288,7 +289,7 @@ $("presets").addEventListener("change", e => {
       // change the photo at once (like the demo), even before
       // any preview was made. Auto-regenerate, no extra button.
       $("bgStatus").textContent = "ব্যাকগ্রাউন্ড বদলানো হচ্ছে, একটু অপেক্ষা করুন…";
-      runPreview();
+      runPreview(true);
     }
   });
 $("quantities").addEventListener("change", () => { if (imageData && !($("aiEdit") && $("aiEdit").checked)) runPreview(); else invalidatePreview(); });
@@ -433,10 +434,10 @@ async function waitForAiApproval() {
   throw new Error("অনুমোদনের অপেক্ষা শেষ। আবার চেষ্টা করুন।");
 }
 
-let previewBusy = false, previewPending = false;
-async function runPreview() {
+let previewBusy = false, previewPending = false, previewPendingFromBg = false;
+async function runPreview(fromBg = false) {
   if (!imageData) return msg("আগে আপনার ছবি দিন।", "err");
-  if (previewBusy) { previewPending = true; return; }  // latest wins
+  if (previewBusy) { previewPending = true; previewPendingFromBg = previewPendingFromBg || fromBg; return; }  // latest wins
   previewBusy = true;
   $("previewBtn").disabled = true;
   msg("ছবি তৈরি হচ্ছে, একটু অপেক্ষা করুন…");
@@ -454,8 +455,17 @@ async function runPreview() {
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "সমস্যা হয়েছে");
     previewId = d.preview_id;
-    $("sheet").src = d.preview_url + "?t=" + Date.now();
+    const previewSrc = d.preview_url + "?t=" + Date.now();
+    $("sheet").src = previewSrc;
     $("sheet").style.display = "block";
+    // Owner phone test 2026-12-29: status said background changed
+    // but the only preview sat far below at step 6, out of view.
+    // Show it right under the background step too, and gently
+    // scroll it into view when the change came from a bg tap.
+    const bgImg = $("bgPreview");
+    bgImg.src = previewSrc;
+    bgImg.style.display = "block";
+    if (fromBg) bgImg.scrollIntoView({behavior: "smooth", block: "center"});
     $("printBtn").style.display = "block";
     const price = d.price_taka
       ? " — ৳" + bn(d.price_taka) + (d.ai_price_taka
@@ -463,7 +473,7 @@ async function runPreview() {
             " + ভালো এডিট ৳" + bn(d.ai_price_taka) + ")" : "")
       : "";
     msg(`${d.preset_label} — ${bn(d.count)}টা ছবি তৈরি${price}। ঠিক থাকলে প্রিন্ট চাপুন।`, "ok");
-    $("bgStatus").textContent = "ব্যাকগ্রাউন্ড বদলানো হয়েছে। নিচে তৈরি ছবি দেখুন।";
+    $("bgStatus").textContent = "ব্যাকগ্রাউন্ড বদলানো হয়েছে। নিচের ছবিতে দেখুন।";
   } catch (err) {
     msg(err.message, "err");
     $("bgStatus").textContent = err.message;
@@ -471,7 +481,7 @@ async function runPreview() {
   }
   $("previewBtn").disabled = false;
   previewBusy = false;
-  if (previewPending) { previewPending = false; runPreview(); }
+  if (previewPending) { previewPending = false; const f = previewPendingFromBg; previewPendingFromBg = false; runPreview(f); }
 }
 $("previewBtn").addEventListener("click", runPreview);
 
