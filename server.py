@@ -461,6 +461,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.handle_doc_preview()
             if path == "/api/doc/print":
                 return self.handle_doc_print()
+            if path == "/api/idcard/preview":
+                return self.handle_idcard_preview()
             if path == "/api/ai-request":
                 return self.handle_ai_request_create()
             m = re.fullmatch(
@@ -862,13 +864,75 @@ class Handler(BaseHTTPRequestHandler):
         cfg = shop_config.load()
         meta = {"doc_id": doc_id, "filename": Path(name).name,
                 "pages": pages, "ext": ext, "route": route,
+                "kind": "image" if ext in doc_print.IMAGE_EXTS
+                        else "document",
                 "notice": notice, "created_epoch": time.time()}
         (folder / "doc_meta.json").write_text(
             json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         self.send_json({
             "doc_id": doc_id, "filename": meta["filename"],
             "pages": pages,
+            "preview_url": (f"/preview/{doc_id}.jpg"
+                            if (folder / "sheet.jpg").is_file()
+                            else ""),
             "notice": notice,
+            "bw_rate_taka": cfg.get("doc_bw_price_taka", 5),
+            "colour_rate_taka": cfg.get("doc_colour_price_taka", 20)})
+
+
+    def handle_idcard_preview(self):
+        """ID card front (+optional back) -> one A4 page preview."""
+        cleanup_expired()
+        if not _preview_limiter.allow(self.client_ip(), 60, 600):
+            return self.send_json(
+                {"error": "অনেকবার চেষ্টা হয়েছে। একটু পরে করুন।"}, 429)
+        data = self.read_json()
+
+        def decode(part, label):
+            name = str((part or {}).get("filename") or "")
+            raw = (part or {}).get("file") or ""
+            if "," in raw and raw.startswith("data:"):
+                raw = raw.split(",", 1)[1]
+            try:
+                blob = base64.b64decode(raw)
+            except Exception:
+                raise ValueError(f"{label} ছবিটা পড়া যাচ্ছে না।") from None
+            ext = doc_print.validate_document(name, blob)
+            if ext not in doc_print.IMAGE_EXTS:
+                raise ValueError(f"{label}: শুধু JPG/PNG ছবি দিন।")
+            return name, ext, blob
+
+        if not data.get("front"):
+            raise ValueError("আইডি কার্ডের সামনের ছবি দিন।")
+        fname, fext, fblob = decode(data["front"], "সামনের")
+        back = None
+        if data.get("back"):
+            back = decode(data["back"], "পেছনের")
+        doc_id = new_id("doc")
+        folder = PREVIEWS / doc_id
+        folder.mkdir(parents=True, exist_ok=True)
+        front_path = folder / f"front{fext}"
+        front_path.write_bytes(fblob)
+        back_path = None
+        if back:
+            back_path = folder / f"back{back[1]}"
+            back_path.write_bytes(back[2])
+        doc_print.idcard_to_a4_pdf(front_path, back_path,
+                                   folder / "document.pdf",
+                                   folder / "sheet.jpg")
+        cfg = shop_config.load()
+        meta = {"doc_id": doc_id, "filename": "আইডি কার্ড",
+                "pages": 1, "ext": fext, "kind": "idcard",
+                "front_file": front_path.name,
+                "back_file": back_path.name if back_path else "",
+                "route": "idcard-a4", "notice": "",
+                "created_epoch": time.time()}
+        (folder / "doc_meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        self.send_json({
+            "doc_id": doc_id, "filename": meta["filename"],
+            "pages": 1, "preview_url": f"/preview/{doc_id}.jpg",
+            "notice": "",
             "bw_rate_taka": cfg.get("doc_bw_price_taka", 5),
             "colour_rate_taka": cfg.get("doc_colour_price_taka", 20)})
 
@@ -906,7 +970,20 @@ class Handler(BaseHTTPRequestHandler):
             selected = doc_print.extract_pages(
                 folder / "document.pdf", pages, dest / "sheet.pdf")
             grayscale_done = False
-            if not colour:
+            if not colour and meta.get("kind") in ("image", "idcard"):
+                # regenerate the A4 page in true grayscale
+                if meta.get("kind") == "idcard":
+                    bp = folder / meta["back_file"] \
+                        if meta.get("back_file") else None
+                    doc_print.idcard_to_a4_pdf(
+                        folder / meta["front_file"], bp,
+                        dest / "sheet.pdf", grayscale=True)
+                else:
+                    doc_print.image_to_a4_pdf(
+                        folder / f"source{meta.get('ext')}",
+                        dest / "sheet.pdf", grayscale=True)
+                grayscale_done = True
+            elif not colour:
                 gray = dest / "gray.pdf"
                 if doc_print.to_grayscale(selected, gray):
                     shutil.move(str(gray), str(dest / "sheet.pdf"))
@@ -924,6 +1001,11 @@ class Handler(BaseHTTPRequestHandler):
             d.text((18, 230), "Colour" if colour else "Black & white",
                    fill=(28, 42, 30))
             thumb.save(dest / "sheet.jpg", "JPEG", quality=88)
+            if meta.get("kind") in ("image", "idcard") and \
+                    (folder / "sheet.jpg").is_file():
+                # operator sees the actual A4 page, not a card
+                shutil.copyfile(folder / "sheet.jpg",
+                                dest / "sheet.jpg")
             shutil.copyfile(folder / "document.pdf",
                             dest / "source.pdf")
             # Word orders print through Microsoft Word itself on
@@ -940,7 +1022,9 @@ class Handler(BaseHTTPRequestHandler):
                 "order_id": order_id, "status": "queued",
                 "kind": "document", "filename": meta["filename"],
                 "preset": "document",
-                "preset_label": f"ডকুমেন্ট: {meta['filename']}",
+                "preset_label": ("আইডি কার্ড (এক পৃষ্ঠা)"
+                                 if meta.get("kind") == "idcard"
+                                 else f"ডকুমেন্ট: {meta['filename']}"),
                 "background": "colour" if colour else "bw",
                 "background_label": "রঙিন" if colour else "সাদা-কালো",
                 "count": len(pages) * copies,

@@ -443,7 +443,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     register_shop(str(data.get("shop_name") or "")), 201)
             m = re.fullmatch(
-                r"/s/([\w-]+)/api/(preview|print|ai-request|doc/preview|doc/print)", path)
+                r"/s/([\w-]+)/api/(preview|print|ai-request|doc/preview|doc/print|idcard/preview)", path)
             if m:
                 return self.customer_job(m.group(1), m.group(2),
                                          self.read_json())

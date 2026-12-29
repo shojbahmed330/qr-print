@@ -25,7 +25,7 @@
   .num{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
     background:var(--green);color:#fff;width:28px;height:28px;border-radius:50%;
     font-size:15px;font-weight:700;box-shadow:inset 0 -2px 0 rgba(0,0,0,.18)}
-  .flowGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .flowGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .flowBtn{padding:26px 10px 22px;font-size:19px;font-weight:700;border-radius:16px;
     cursor:pointer;font-family:inherit;line-height:1.35;transition:transform .08s,box-shadow .15s}
   .flowBtn:active{transform:scale(.98)}
@@ -33,7 +33,7 @@
   .flowBtn svg{width:38px;height:38px;margin-bottom:8px}
   #choosePhoto{background:var(--green);color:#fff;border:2px solid var(--green);
     box-shadow:0 6px 16px rgba(11,110,79,.28)}
-  #chooseDoc{background:#fff;color:var(--green-d);border:2px solid var(--green)}
+  #chooseJpg,#chooseWord,#choosePdf,#chooseId{background:#fff;color:var(--green-d);border:2px solid var(--green)}
   label.pick{display:flex;align-items:center;gap:4px;border:1.5px solid var(--line);
     border-radius:13px;padding:13px 14px;margin-bottom:9px;cursor:pointer;font-size:16px;
     background:#fff;transition:border-color .12s,background .12s}
@@ -73,13 +73,13 @@
     font-weight:700;cursor:pointer;font-family:inherit;transition:transform .08s,opacity .15s}
   button:active{transform:scale(.99)}
   #previewBtn{background:#fff;color:var(--green-d);border:2px solid var(--green)}
-  #printBtn,#docPrintBtn{background:var(--green);color:#fff;display:none;margin-top:12px;
+  #printBtn,#docPrintBtn,#idPrintBtn{background:var(--green);color:#fff;display:none;margin-top:12px;
     box-shadow:0 6px 16px rgba(11,110,79,.28)}
   button:disabled{opacity:.45;cursor:default;box-shadow:none}
   #sheet{width:100%;max-width:100%;height:auto;display:none;border:1px solid var(--line);
     border-radius:12px;margin-top:14px;box-shadow:var(--shadow)}
-  #msg,#docMsg{margin-top:12px;font-size:16px;text-align:center;min-height:1.2em}
-  #msg.err,#docMsg{color:var(--red)}
+  #msg,#docMsg,#idMsg{margin-top:12px;font-size:16px;text-align:center;min-height:1.2em}
+  #msg.err,#docMsg,#idMsg{color:var(--red)}
   #msg.ok{color:var(--green-d);font-weight:700}
   .note{margin:0 0 10px;font-size:15px;color:#43534a}
   .note2{margin:0;font-size:14px;color:var(--muted)}
@@ -88,12 +88,12 @@
   .docField input{font-family:inherit;font-size:16px;padding:11px 12px;margin-top:6px;width:100%;
     border:1.5px solid var(--line);border-radius:11px;background:#fff;color:var(--ink)}
   .docField input:focus{outline:2px solid var(--green);border-color:var(--green)}
-  #docInfo{margin:12px 0;padding:12px 14px;background:var(--soft);border:1px solid #cfe3d6;
+  #docInfo,#idInfo{margin:12px 0;padding:12px 14px;background:var(--soft);border:1px solid #cfe3d6;
     border-radius:12px;font-size:15px;display:none}
-  #docInfo:not(:empty){display:block}
-  #docPrice{margin:14px 0;padding:14px;background:#fdf3e0;border:1px solid #f0dcb4;
+  #docInfo:not(:empty),#idInfo:not(:empty){display:block}
+  #docPrice,#idPrice{margin:14px 0;padding:14px;background:#fdf3e0;border:1px solid #f0dcb4;
     border-radius:12px;font-weight:700;font-size:18px;text-align:center;color:#7a5200;display:none}
-  #docPrice:not(:empty){display:block}
+  #docPrice:not(:empty),#idPrice:not(:empty){display:block}
   @media(max-width:380px){.qty{grid-template-columns:repeat(2,1fr)}header h1{font-size:24px}}
 </style>
 </head>
@@ -108,7 +108,10 @@
     <h2>কী প্রিন্ট করবেন?</h2>
     <div class="flowGrid">
       <button id="choosePhoto" class="flowBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><br>ছবি প্রিন্ট<br><small>পাসপোর্ট সাইজ ছবি</small></button>
-      <button id="chooseDoc" class="flowBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><br>ডকুমেন্ট প্রিন্ট<br><small>PDF / Word ফাইল</small></button>
+      <button id="chooseJpg" class="flowBtn" data-doctype="jpg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M3 18l5-5 4 4 3-3 6 6"/></svg><br>JPG প্রিন্ট<br><small>JPG / PNG ছবি</small></button>
+      <button id="chooseWord" class="flowBtn" data-doctype="word"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><br>Word প্রিন্ট<br><small>DOC / DOCX ফাইল</small></button>
+      <button id="choosePdf" class="flowBtn" data-doctype="pdf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 17c2-4 4-6 6-7-1 3-2 6-4 8"/></svg><br>ডকুমেন্ট (PDF) প্রিন্ট<br><small>PDF ফাইল</small></button>
+      <button id="chooseId" class="flowBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M5 17c.6-1.6 1.7-2.4 3-2.4S10.4 15.4 11 17M14 9h5M14 13h5"/></svg><br>আইডি কার্ড প্রিন্ট<br><small>সামনে + পেছনে</small></button>
     </div>
   </section>
   <section class="step photoFlow">
@@ -172,10 +175,10 @@
   </section>
 
   <section class="step docFlow" style="display:none">
-    <h2><span class="num">১</span>ডকুমেন্ট প্রিন্ট (PDF / Word)</h2>
-    <p class="note">PDF, DOC বা DOCX ফাইল দিন। পৃষ্ঠা গুনে
-    দাম দেখাবে, তারপর প্রিন্ট চাপুন।</p>
-    <input type="file" id="docFile" accept=".pdf,.doc,.docx">
+    <h2><span class="num">১</span><span id="docTitle">ডকুমেন্ট প্রিন্ট</span></h2>
+    <p class="note" id="docNote">ফাইল দিন। পৃষ্ঠা গুনে দাম দেখাবে, তারপর প্রিন্ট চাপুন।</p>
+    <input type="file" id="docFile" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,image/jpeg,image/png">
+    <img id="docPreview" alt="প্রিন্টের পেজ" style="display:none;width:100%;max-width:340px;height:auto;margin:12px auto 0;border:1px solid var(--line);border-radius:12px">
     <div id="docInfo"></div>
     <label class="docField">কয় কপি?<input type="number" id="docCopies" value="1" min="1" max="50"></label>
     <label class="pick"><input type="radio" name="docColour" value="bw" checked>
@@ -186,6 +189,20 @@
     <div id="docPrice"></div>
     <button id="docPrintBtn">ডকুমেন্ট প্রিন্ট করুন</button>
     <div id="docMsg"></div>
+  </section>
+  <section class="step idFlow" style="display:none">
+    <h2><span class="num">১</span>আইডি কার্ড প্রিন্ট</h2>
+    <p class="note">কার্ডের সামনের ছবি দিন, পেছনের ছবি থাকলে সেটাও দিন। দুই পাশ এক A4 পেজের মাঝখানে বড় করে বসবে।</p>
+    <label class="docField">সামনের ছবি<input type="file" id="idFront" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
+    <label class="docField">পেছনের ছবি (ঐচ্ছিক)<input type="file" id="idBack" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
+    <img id="idPreview" alt="আইডি কার্ডের পেজ" style="display:none;width:100%;max-width:340px;height:auto;margin:12px auto 0;border:1px solid var(--line);border-radius:12px">
+    <div id="idInfo"></div>
+    <label class="docField">কয় কপি?<input type="number" id="idCopies" value="1" min="1" max="50"></label>
+    <label class="pick"><input type="radio" name="idColour" value="bw" checked> সাদা-কালো</label>
+    <label class="pick"><input type="radio" name="idColour" value="colour"> রঙিন</label>
+    <div id="idPrice"></div>
+    <button id="idPrintBtn">আইডি কার্ড প্রিন্ট করুন</button>
+    <div id="idMsg"></div>
   </section>
 </main>
 <script>
@@ -602,13 +619,47 @@ function showFlow(which) {
     el => el.style.display = which === "photo" ? "" : "none");
   document.querySelectorAll(".docFlow").forEach(
     el => el.style.display = which === "doc" ? "" : "none");
+  document.querySelectorAll(".idFlow").forEach(
+    el => el.style.display = which === "id" ? "" : "none");
   if (which === "photo" && options && !options.ai_edit_available)
     $("aiStep").style.display = "none";
   window.scrollTo({top: $("chooseFlow").offsetHeight, behavior: "smooth"});
 }
 $("choosePhoto").addEventListener("click", () => showFlow("photo"));
-$("chooseDoc").addEventListener("click", () => showFlow("doc"));
-document.querySelectorAll(".photoFlow,.docFlow").forEach(
+const DOC_TYPES = {
+  jpg: {title: "JPG প্রিন্ট",
+        note: "JPG বা PNG ছবি দিন। পুরো A4 পেজে বসবে, কাটা হবে না।",
+        accept: ".jpg,.jpeg,.png,image/jpeg,image/png",
+        exts: ["jpg", "jpeg", "png"],
+        err: "শুধু JPG/PNG ছবি দিন।"},
+  word: {title: "Word প্রিন্ট",
+         note: "DOC বা DOCX ফাইল দিন। হুবহু format-এ print হবে।",
+         accept: ".doc,.docx",
+         exts: ["doc", "docx"],
+         err: "শুধু Word (DOC/DOCX) ফাইল দিন।"},
+  pdf: {title: "ডকুমেন্ট (PDF) প্রিন্ট",
+        note: "PDF ফাইল দিন। পৃষ্ঠা বেছে print করা যাবে।",
+        accept: ".pdf,application/pdf",
+        exts: ["pdf"],
+        err: "শুধু PDF ফাইল দিন।"}};
+let docType = "pdf";
+function chooseDocType(t) {
+  docType = t;
+  $("docTitle").textContent = DOC_TYPES[t].title;
+  $("docNote").textContent = DOC_TYPES[t].note;
+  $("docFile").accept = DOC_TYPES[t].accept;
+  $("docFile").value = "";
+  $("docPreview").style.display = "none";
+  $("docInfo").textContent = ""; $("docPrice").textContent = "";
+  $("docPrintBtn").style.display = "none";
+  docId = null;
+  showFlow("doc");
+}
+["chooseJpg", "chooseWord", "choosePdf"].forEach(id =>
+  $(id).addEventListener("click", () =>
+    chooseDocType($(id).dataset.doctype)));
+$("chooseId").addEventListener("click", () => showFlow("id"));
+document.querySelectorAll(".photoFlow,.docFlow,.idFlow").forEach(
   el => el.style.display = "none");
 
 // ---- document printing ----
@@ -635,6 +686,11 @@ function docPriceShow() {
 $("docFile").addEventListener("change", async () => {
   const file = $("docFile").files[0];
   if (!file) return;
+  const ext = (file.name.split(".").pop() || "").toLowerCase();
+  if (!DOC_TYPES[docType].exts.includes(ext)) {
+    $("docMsg").textContent = DOC_TYPES[docType].err;
+    return;
+  }
   $("docMsg").textContent = "ফাইল দেখা হচ্ছে…";
   const data = await new Promise(res => {
     const r = new FileReader();
@@ -651,6 +707,8 @@ $("docFile").addEventListener("change", async () => {
       `${d.filename} — মোট ${bn(d.pages)} পৃষ্ঠা ` +
       `(সাদা-কালো পৃষ্ঠাপ্রতি ৳${bn(d.bw_rate_taka)}, ` +
       `রঙিন ৳${bn(d.colour_rate_taka)})`;
+    if (d.preview_url) { $("docPreview").src = d.preview_url;
+      $("docPreview").style.display = "block"; }
     $("docPrintBtn").style.display = "block";
     $("docMsg").textContent = "";
     docPriceShow();
@@ -679,6 +737,75 @@ $("docPrintBtn").addEventListener("click", async () => {
   } catch (err) {
     $("docMsg").textContent = err.message;
     $("docPrintBtn").disabled = false;
+  }
+});
+
+// ---- ID card printing (front + optional back, one A4 page) ----
+let idDocId = null, idRates = {bw: 5, colour: 20};
+function idPriceShow() {
+  if (!idDocId) return;
+  const colour = document.querySelector(
+    'input[name=idColour]:checked').value === "colour";
+  const copies = Math.max(1, +$("idCopies").value || 1);
+  const rate = colour ? idRates.colour : idRates.bw;
+  $("idPrice").textContent =
+    `১ পৃষ্ঠা × ${bn(copies)} কপি × ৳${bn(rate)} = ৳${bn(copies * rate)}`;
+}
+async function readFilePart(input) {
+  const file = input.files[0];
+  if (!file) return null;
+  const data = await new Promise(res => {
+    const r = new FileReader();
+    r.onload = () => res(r.result); r.readAsDataURL(file);});
+  return {filename: file.name, file: data};
+}
+async function idPreviewLoad() {
+  if (!$("idFront").files[0]) return;
+  $("idMsg").textContent = "ছবি দেখা হচ্ছে…";
+  try {
+    const body = {front: await readFilePart($("idFront")),
+                  back: await readFilePart($("idBack"))};
+    const r = await fetch(apiUrl("/idcard/preview"), {method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "সমস্যা হয়েছে");
+    idDocId = d.doc_id;
+    idRates = {bw: d.bw_rate_taka, colour: d.colour_rate_taka};
+    $("idPreview").src = d.preview_url;
+    $("idPreview").style.display = "block";
+    $("idInfo").textContent =
+      `আইডি কার্ড — ১ পৃষ্ঠা (সাদা-কালো ৳${bn(d.bw_rate_taka)}, রঙিন ৳${bn(d.colour_rate_taka)})`;
+    $("idPrintBtn").style.display = "block";
+    $("idPrintBtn").disabled = false;
+    $("idMsg").textContent = "";
+    idPriceShow();
+  } catch (err) { $("idMsg").textContent = err.message; }
+}
+["idFront", "idBack"].forEach(id =>
+  $(id).addEventListener("change", idPreviewLoad));
+$("idCopies").addEventListener("input", idPriceShow);
+document.querySelectorAll('input[name=idColour]').forEach(el =>
+  el.addEventListener("change", idPriceShow));
+$("idPrintBtn").addEventListener("click", async () => {
+  if (!idDocId) return;
+  $("idPrintBtn").disabled = true;
+  try {
+    const r = await fetch(apiUrl("/doc/print"), {method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({doc_id: idDocId,
+        copies: Math.max(1, +$("idCopies").value || 1),
+        colour: document.querySelector(
+          'input[name=idColour]:checked').value === "colour",
+        page_range: ""})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "সমস্যা হয়েছে");
+    $("idMsg").textContent = "✅ " + d.message +
+      ` মোট ৳${bn(d.price_taka)} দোকানে দিন।`;
+    idDocId = null;
+  } catch (err) {
+    $("idMsg").textContent = err.message;
+    $("idPrintBtn").disabled = false;
   }
 });
 </script>

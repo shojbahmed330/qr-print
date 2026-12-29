@@ -167,15 +167,21 @@ class CloudSync:
                              result=data if code == 200 else None,
                              error=None if code == 200
                              else data.get("error"))
-            elif kind in ("doc/preview", "doc/print"):
+            elif kind in ("doc/preview", "doc/print", "idcard/preview"):
                 payload = dict(payload)
                 if kind == "doc/print":
                     payload["doc_id"] = self.state["previews"].get(
                         payload.get("doc_id"), payload.get("doc_id"))
                 code, data = self._local("POST", f"/api/{kind}", payload)
-                if code == 200 and kind == "doc/preview":
+                sheet = None
+                if code == 200 and kind in ("doc/preview", "idcard/preview"):
                     self.state["previews"][job_id] = data["doc_id"]
                     self._save_state()
+                    if data.get("preview_url"):
+                        _, sheet = self._local(
+                            "GET", data["preview_url"])
+                        data = {**data, "preview_url":
+                                f"/s/{self.shop_id}/preview/{job_id}.jpg"}
                     data = {**data, "doc_id": job_id}
                 if code == 200 and kind == "doc/print" \
                         and data.get("order_id"):
@@ -186,7 +192,9 @@ class CloudSync:
                 self._result(job_id,
                              result=data if code == 200 else None,
                              error=None if code == 200
-                             else data.get("error"))
+                             else data.get("error"),
+                             sheet_jpg=sheet if isinstance(sheet, bytes)
+                             else None)
             else:
                 self._result(job_id, error="unknown job")
         except Exception as exc:  # noqa: BLE001 - report, keep polling

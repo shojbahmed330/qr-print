@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Document printing (owner 2026-12-29): PDF / DOC / DOCX.
+"""Document printing (owner 2026-12-29): PDF / DOC / DOCX / JPG / PNG
++ ID card (front, optional back, one A4 page).
 
 Customer uploads from own internet (cloud or LAN), chooses copies,
 black-white/colour and page range; system counts pages, shows
@@ -35,13 +36,15 @@ import zipfile
 from pathlib import Path
 
 MAX_DOC_BYTES = 20 * 1024 * 1024
-ALLOWED = {".pdf", ".doc", ".docx"}
+ALLOWED = {".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
+MAX_IMAGE_PIXELS = 60_000_000
 
 
 def validate_document(name: str, data: bytes) -> str:
     ext = Path(name or "").suffix.lower()
     if ext not in ALLOWED:
-        raise ValueError("শুধু PDF, DOC বা DOCX ফাইল দেওয়া যাবে।")
+        raise ValueError("শুধু PDF, Word, JPG বা PNG ফাইল দেওয়া যাবে।")
     if not data or len(data) > MAX_DOC_BYTES:
         raise ValueError("ফাইল অনেক বড় (সর্বোচ্চ ২০ MB)।")
     if ext == ".pdf" and not data.startswith(b"%PDF"):
@@ -62,8 +65,109 @@ def validate_document(name: str, data: bytes) -> str:
             raise ValueError("এটা Word ফাইল মনে হচ্ছে না।")
     if ext == ".doc" and not data.startswith(b"\xd0\xcf\x11\xe0"):
         raise ValueError("এটা আসল DOC ফাইল মনে হচ্ছে না।")
+    if ext in IMAGE_EXTS:
+        magic_ok = (data.startswith(b"\xff\xd8\xff") if ext != ".png"
+                    else data.startswith(b"\x89PNG\r\n\x1a\n"))
+        if not magic_ok:
+            raise ValueError("এটা আসল JPG/PNG ছবি মনে হচ্ছে না।")
+        import io
+        from PIL import Image
+        try:
+            with Image.open(io.BytesIO(data)) as im:
+                im.verify()
+            with Image.open(io.BytesIO(data)) as im:
+                w, h = im.size
+                fmt = im.format
+        except Exception:
+            raise ValueError("ছবিটা খোলা যাচ্ছে না। অন্য ছবি দিন।") from None
+        if fmt not in ("JPEG", "PNG") or w < 50 or h < 50 \
+                or w * h > MAX_IMAGE_PIXELS:
+            raise ValueError("ছবিটা ঠিক নয় বা অনেক বড়।")
     return ext
 
+
+A4_W, A4_H = 2480, 3508          # A4 at 300 dpi
+A4_MARGIN = 150                  # ~12.7mm white margin
+
+
+def _load_rgb(path: Path):
+    """Image -> RGB on white (alpha flattened), EXIF orientation."""
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(Image.open(path))
+    if im.mode in ("RGBA", "LA", "P"):
+        im = im.convert("RGBA")
+        bg = Image.new("RGB", im.size, "white")
+        bg.paste(im, mask=im.split()[3])
+        return bg
+    return im.convert("RGB")
+
+
+def _a4_canvas():
+    from PIL import Image
+    return Image.new("RGB", (A4_W, A4_H), "white")
+
+
+def _paste_fit(canvas, im, box):
+    """Paste im fitted inside box (x,y,w,h): aspect kept, no crop."""
+    from PIL import Image
+    x, y, bw, bh = box
+    scale = min(bw / im.width, bh / im.height)
+    nw, nh = max(1, round(im.width * scale)), max(1, round(im.height * scale))
+    resized = im.resize((nw, nh), Image.LANCZOS)
+    canvas.paste(resized, (x + (bw - nw) // 2, y + (bh - nh) // 2))
+    return nw, nh
+
+
+def _finish_a4(canvas, out_pdf: Path, preview_jpg: Path | None,
+               grayscale: bool):
+    if grayscale:
+        canvas = canvas.convert("L").convert("RGB")
+    if preview_jpg is not None:
+        prev = canvas.copy()
+        prev.thumbnail((620, 877))
+        prev.save(preview_jpg, "JPEG", quality=88)
+    canvas.save(out_pdf, "PDF", resolution=300.0)
+    return out_pdf
+
+
+def image_to_a4_pdf(src: Path, out_pdf: Path,
+                    preview_jpg: Path | None = None,
+                    grayscale: bool = False) -> Path:
+    """JPG/PNG document: full A4 page, aspect kept, no crop,
+    white margins (photocopy style)."""
+    canvas = _a4_canvas()
+    _paste_fit(canvas, _load_rgb(src),
+               (A4_MARGIN, A4_MARGIN,
+                A4_W - 2 * A4_MARGIN, A4_H - 2 * A4_MARGIN))
+    return _finish_a4(canvas, out_pdf, preview_jpg, grayscale)
+
+
+def idcard_to_a4_pdf(front: Path, back: Path | None, out_pdf: Path,
+                     preview_jpg: Path | None = None,
+                     grayscale: bool = False) -> Path:
+    """ID card photocopy style (owner 2026-12-29): front above
+    back on ONE A4 page, enlarged readable, the pair centred
+    horizontally AND vertically in the middle of the page
+    (not full page, not stuck to the top), no crop.
+    Front only -> centred in the middle too."""
+    canvas = _a4_canvas()
+    card_w = round(100 / 25.4 * 300)   # 100mm wide (NID 85.6x54mm,
+    # slightly larger, never smaller; height ~63mm)
+    gap = 180
+    images = [_load_rgb(front)]
+    if back is not None:
+        images.append(_load_rgb(back))
+    max_h = (A4_H - 2 * A4_MARGIN - gap * (len(images) - 1)) // len(images)
+    heights = []
+    for im in images:
+        h = round(card_w * im.height / im.width)
+        heights.append(min(h, max_h))
+    total = sum(heights) + gap * (len(images) - 1)
+    y = (A4_H - total) // 2            # pair centred vertically
+    for im, h in zip(images, heights):
+        _paste_fit(canvas, im, ((A4_W - card_w) // 2, y, card_w, h))
+        y += h + gap
+    return _finish_a4(canvas, out_pdf, preview_jpg, grayscale)
 
 def pdf_page_count(pdf: Path) -> int:
     from pypdf import PdfReader
@@ -294,6 +398,10 @@ def convert_to_pdf_with_route(src: Path, work_dir: Path,
     with Bangla notice. Returns (pdf, route, notice_bn)."""
     if src.suffix.lower() == ".pdf":
         return src, "pdf", ""
+    if src.suffix.lower() in IMAGE_EXTS:
+        pdf = work_dir / "document.pdf"
+        image_to_a4_pdf(src, pdf, work_dir / "sheet.jpg")
+        return pdf, "image-a4", ""
     pdf = work_dir / (src.stem + ".pdf")
     if sys.platform.startswith("win"):
         try:
