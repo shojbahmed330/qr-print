@@ -192,6 +192,9 @@
 const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
 let options = null, imageData = null, previewId = null;
 let frameFinished = false;  // crop frame shows finished single photo
+let frameZoom = 100, frameOffset = 0;  // zoom/offset baked into that photo
+let appliedBackground = null;  // background baked into the frame photo
+let cropRegenTimer = null;
 let aiRequestId = null, flowChosen = null;  // shop-approval request id for this photo
 const $ = id => document.getElementById(id);
 // Cloud page lives under /s/<shop_id>/ — API calls must stay under
@@ -277,6 +280,15 @@ $("presets").addEventListener("change", e => {
   $("backgrounds").addEventListener("change", e => {
     $("cropFrame").style.background = BG_FRAME[e.target.value] || "#e8ede8";
     aiRequestId = null;  // new background = new approval needed
+    clearTimeout(cropRegenTimer);
+    if (e.target.value === "original" && imageData) {
+      // 'আসল background' is the one reset: frame shows the
+      // original photo again, zoom/offset apply to it directly.
+      frameFinished = false;
+      appliedBackground = "original";
+      $("chosen").src = imageData;
+      applyCropPreview();
+    }
     if (!imageData) {
       $("bgStatus").textContent = "এই ব্যাকগ্রাউন্ড বাছা হয়েছে। ছবি দিলেই এই রঙে তৈরি হয়ে আসবে।";
     } else if ($("aiEdit") && $("aiEdit").checked) {
@@ -301,9 +313,13 @@ function applyCropPreview() {
   $("offsetVal").textContent = o === 0 ? "মাঝখানে"
     : (o < 0 ? "ওপরে " + bn(-o) : "নিচে " + bn(o));
   // Live preview: zoom scales the photo, offset moves the face
-  // down (+) / up (-) inside the crop frame immediately.
-  $("chosen").style.transform =
-    `scale(${z / 100}) translateY(${o * 0.3}%)`;
+  // down (+) / up (-) inside the crop frame immediately. When
+  // the frame already shows the background-applied photo, the
+  // transform is relative to the zoom/offset baked into it, so
+  // the new background stays and only the person moves/scales.
+  $("chosen").style.transform = frameFinished
+    ? `scale(${z / frameZoom}) translateY(${(o - frameOffset) * 0.3}%)`
+    : `scale(${z / 100}) translateY(${o * 0.3}%)`;
 }
 function invalidatePreview() {
   if (previewId) {  // old sheet no longer matches the choices
@@ -312,16 +328,24 @@ function invalidatePreview() {
     msg("বাছাই বদলেছেন। আবার \u201cছবি তৈরি করে দেখান\u201d চাপুন।");
   }
 }
+function selectedBackground() {
+  const el = document.querySelector('input[name=background]:checked');
+  return el ? el.value : null;
+}
 function cropChanged() {
-  if (frameFinished && imageData) {
-    // Slider moved: back to the original photo so zoom/offset
-    // apply once, not on top of the finished crop.
-    frameFinished = false;
-    $("chosen").src = imageData;
-  }
+  // Owner bug 2026-12-29: after changing the background, moving
+  // zoom/offset brought the ORIGINAL photo back. The applied
+  // background must persist: keep the finished photo in the
+  // frame (relative transform in applyCropPreview), and
+  // regenerate the preview with the same background, debounced
+  // so a slider drag makes one request, not dozens.
   applyCropPreview();
   aiRequestId = null;  // framing changed = new approval needed
   invalidatePreview();
+  if (!imageData || selectedBackground() === "original") return;
+  if ($("aiEdit") && $("aiEdit").checked) return;  // no auto paid AI
+  clearTimeout(cropRegenTimer);
+  cropRegenTimer = setTimeout(() => runPreview(), 700);
 }
 // --- slider scroll guard (owner 2026-12-29) ---
 // Scrolling the page with a finger starting on a slider must NOT
@@ -375,6 +399,9 @@ function onPhotoChosen(e) {
   reader.onload = () => {
     imageData = reader.result;
     frameFinished = false;
+    appliedBackground = null;
+    frameZoom = 100; frameOffset = 0;
+    clearTimeout(cropRegenTimer);
     $("chosen").src = imageData;
     $("cropFrame").style.display = "block";
     $("zoom").value = 100; $("offsetY").value = 0;
@@ -453,10 +480,11 @@ async function runPreview(fromBg = false) {
   try {
     const useAi = !!($("aiEdit") && $("aiEdit").checked);
     if (useAi) await waitForAiApproval();
+    const payload = choicePayload();  // choices baked into this preview
     const r = await fetch(apiUrl("/preview"), {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
-        ...choicePayload(),
+        ...payload,
         ai_edit: useAi,
         ai_request_id: useAi ? aiRequestId : null,
       })});
@@ -477,11 +505,21 @@ async function runPreview(fromBg = false) {
     // (above the ছোট-বড় slider) must itself show the new
     // background. Swap in the finished single photo, no extra
     // zoom transform (crop already applied server-side).
-    if (d.single_url) {
+    if (d.single_url && payload.background !== "original") {
       frameFinished = true;
-      $("chosen").style.transform = "none";
+      appliedBackground = payload.background;
+      frameZoom = payload.zoom * 100;
+      frameOffset = payload.offset_y;
       $("chosen").src = d.single_url + "?t=" + Date.now();
       $("cropFrame").style.display = "block";
+      // Sliders may have moved while this preview was building:
+      // show that difference on the finished photo right away.
+      applyCropPreview();
+    } else if (payload.background === "original") {
+      frameFinished = false;
+      appliedBackground = "original";
+      if (imageData) $("chosen").src = imageData;
+      applyCropPreview();
     }
     if (fromBg) $("cropFrame").scrollIntoView({behavior: "smooth", block: "center"});
     $("printBtn").style.display = "block";
