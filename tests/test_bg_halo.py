@@ -10,6 +10,9 @@ subject/background colour pairs (skin, hair, blue coat on blue bg,
 white shirt, dark suit x blue/green/red/grey/yellow backgrounds),
 plus a scenic two-colour background, plus the real portrait source.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image
 import sheet_engine as se

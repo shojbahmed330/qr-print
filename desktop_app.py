@@ -405,6 +405,12 @@ small{color:#555}.row{display:flex;gap:10px;align-items:center;margin-top:14px}
 <label>Cloud shop ID</label><input id="cloud_shop_id">
 <label>Cloud pairing token</label>
 <input id="cloud_token" type="password" placeholder="বসানো থাকলে ফাঁকা রাখুন">
+<label>ছবির দাম (টাকা) — ৪টা / ৮টা / ১২টা</label>
+<div class="row"><input id="price_4" type="number"><input id="price_8" type="number"><input id="price_12" type="number"></div>
+<label>ছবির দাম (টাকা) — ১৬টা / ২০টা / ২৪টা</label>
+<div class="row"><input id="price_16" type="number"><input id="price_20" type="number"><input id="price_24" type="number"></div>
+<label>AI এডিট নিলে বাড়তি টাকা</label>
+<input id="ai_edit_price" type="number">
 <label>ডকুমেন্ট সাদা-কালো পৃষ্ঠাপ্রতি টাকা</label>
 <input id="doc_bw_price" type="number">
 <label>ডকুমেন্ট রঙিন পৃষ্ঠাপ্রতি টাকা</label>
@@ -426,7 +432,9 @@ pywebview.api.get_settings().then(s=>{cur=s;
  openai_model.value=s.openai_model||'';
  ai_provider.value=s.ai_provider||'openai';
  cloud_url.value=s.cloud_url||'';cloud_shop_id.value=s.cloud_shop_id||'';
- doc_bw_price.value=s.doc_bw_price_taka;doc_colour_price.value=s.doc_colour_price_taka;
+ doc_bw_price.value=s.doc_bw_price_taka;
+ [4,8,12,16,20,24].forEach(q=>document.getElementById('price_'+q).value=(s.prices_taka||{})[q]??'');
+ ai_edit_price.value=s.ai_edit_price_taka;doc_colour_price.value=s.doc_colour_price_taka;
  const sel=document.getElementById('printer');
  sel.innerHTML='<option value="">— printer বাছুন —</option>'+
   s.printers.map(p=>`<option ${p===s.printer?'selected':''}>${p}</option>`).join('');
@@ -439,6 +447,8 @@ function save(){pywebview.api.save_settings({
  ai_provider:ai_provider.value,openai_key:openai_key.value,
  openai_model:openai_model.value,cloud_url:cloud_url.value,
  cloud_shop_id:cloud_shop_id.value,cloud_token:cloud_token.value,
+ prices_taka:Object.fromEntries([4,8,12,16,20,24].map(q=>[q,parseFloat(document.getElementById('price_'+q).value)])),
+ ai_edit_price_taka:parseFloat(ai_edit_price.value),
  doc_bw_price_taka:parseFloat(doc_bw_price.value),
  doc_colour_price_taka:parseFloat(doc_colour_price.value),
  printer:printer.value,port:parseInt(port.value)||8765,
@@ -567,7 +577,11 @@ class Api:
                 "doc_bw_price_taka":
                     shop_config.load().get("doc_bw_price_taka", 5),
                 "doc_colour_price_taka":
-                    shop_config.load().get("doc_colour_price_taka", 20)}
+                    shop_config.load().get("doc_colour_price_taka", 20),
+                "prices_taka": {str(k): v for k, v in
+                                shop_config.load()["prices_taka"].items()},
+                "ai_edit_price_taka":
+                    shop_config.load().get("ai_edit_price_taka", 2)}
 
     def save_settings(self, data: dict) -> str:
         import shop_config
@@ -585,7 +599,17 @@ class Api:
         self.engine.cfg = cfg
         shop = shop_config.load()
         shop["shop_name"] = data.get("shop_name") or ""
-        for key in ("doc_bw_price_taka", "doc_colour_price_taka"):
+        prices = data.get("prices_taka") or {}
+        for q in (4, 8, 12, 16, 20, 24):
+            v = prices.get(str(q), prices.get(q))
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                continue
+            if v > 0:
+                shop["prices_taka"][q] = int(v) if v == int(v) else v
+        for key in ("doc_bw_price_taka", "doc_colour_price_taka",
+                    "ai_edit_price_taka"):
             if data.get(key) is not None:
                 try:
                     shop[key] = float(data[key])

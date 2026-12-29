@@ -1,5 +1,8 @@
 """Background edge: coat/body must not be cut at the bottom/sides,
 background must not enter hair/body (owner 2026-12-29)."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image
 import sheet_engine as se

@@ -9,6 +9,9 @@ other corners, (c) patch joined by a thin bridge, (d) faint
 semi-transparent corner patch, (e) a genuine large shoulder/arm
 piece at the side edge, which must be KEPT.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image
 import sheet_engine as se
