@@ -96,6 +96,7 @@
   <p>ছবি দিন, মাপ আর সংখ্যা বাছুন, প্রিন্ট চাপুন</p>
 </header>
 <main>
+  <div id="offlineNote" style="display:none;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:12px;padding:12px 14px;margin:0 0 14px;font-weight:600">দোকানের কম্পিউটার এখন বন্ধ আছে। মাপ, ব্যাকগ্রাউন্ড আর দাম দেখতে পারবেন, কিন্তু প্রিন্ট করতে দোকানে কম্পিউটার চালু করতে বলুন।</div>
   <section class="step" id="chooseFlow">
     <h2>কী প্রিন্ট করবেন?</h2>
     <div class="flowGrid">
@@ -178,6 +179,11 @@ const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d
 let options = null, imageData = null, previewId = null;
 let aiRequestId = null, flowChosen = null;  // shop-approval request id for this photo
 const $ = id => document.getElementById(id);
+// Cloud page lives under /s/<shop_id>/ — API calls must stay under
+// that prefix; absolute "/api/..." 404s on the relay (owner bug
+// 2026-12-29: steps 2-4 empty). Local mode keeps "/api".
+const API_BASE = (location.pathname.match(/^\/s\/[\w-]+/) || [""])[0] + "/api";
+const apiUrl = path => API_BASE + path;
 const msg = (t, cls="") => { $("msg").textContent = t; $("msg").className = cls; };
 
 function radioGroup(el, items, name, checkedId) {
@@ -195,25 +201,49 @@ function quantitiesFor(presetId) {
       ${q===keep || (!p.quantities.includes(keep) && q===p.quantities[0]) ? "checked":""}>
       ${bn(q)}টা${options.prices_taka && options.prices_taka[q] ? " — ৳" + bn(options.prices_taka[q]) : ""}</label>`).join("");
 }
-fetch("/api/options").then(r => r.json()).then(o => {
+const DEFAULT_OPTIONS = {
+  presets: [
+    {id:"passport_shop", label:"পাসপোর্ট সাইজ (দোকানের মাপ ৩৮×৪৮)", width_mm:38, height_mm:48, quantities:[4,8,12,16,20,24]},
+    {id:"passport_40x50", label:"পাসপোর্ট সাইজ (৪০×৫০)", width_mm:40, height_mm:50, quantities:[4,8,12,16,20]},
+    {id:"passport_govt", label:"সরকারি ফর্ম (৪৫×৫৫)", width_mm:45, height_mm:55, quantities:[4,8,12,16]},
+    {id:"passport_visa", label:"ভিসা (৩৫×৪৫)", width_mm:35, height_mm:45, quantities:[4,8,12,16,20,24]}],
+  backgrounds: [
+    {id:"white", label:"সাদা", color:"#ffffff"},
+    {id:"light_blue", label:"হালকা নীল", color:"#add8f0"},
+    {id:"soft_grey", label:"হালকা ধূসর", color:"#dce0e3"},
+    {id:"light_green", label:"হালকা সবুজ", color:"#c6e8cd"},
+    {id:"light_pink", label:"হালকা গোলাপি", color:"#f8d6de"},
+    {id:"cream", label:"ক্রিম", color:"#faf0d6"},
+    {id:"lavender", label:"হালকা বেগুনি", color:"#ddd6f3"},
+    {id:"original", label:"আসলটাই থাকুক", color:null}],
+  prices_taka: {"4":20,"8":40,"12":55,"16":70,"20":85,"24":100},
+  ai_edit_available: true, ai_edit_price_taka: 2,
+  default_preset: "passport_shop", default_background: "white"};
+function renderOptions(o) {
   options = o;
   radioGroup($("presets"), o.presets, "preset", o.default_preset);
   radioGroup($("backgrounds"), o.backgrounds, "background", o.default_background);
   quantitiesFor(o.default_preset);
+}
+renderOptions(DEFAULT_OPTIONS);
+fetch(apiUrl("/options")).then(r => { if (!r.ok) throw 0; return r.json(); }).then(o => {
+  renderOptions(o);
   if (o.ai_edit_available && flowChosen === "photo")
     $("aiStep").style.display = "block";
   if (o.ai_edit_price_taka)
     $("aiPriceNote").textContent =
       "(মাত্র +" + bn(o.ai_edit_price_taka) + " টাকা)";
-  $("aiEdit").addEventListener("change", () => {
-    aiRequestId = null;
-    invalidatePreview();
-  });
   if (o.shop_name) $("shopTitle").textContent = o.shop_name;
-  $("presets").addEventListener("change", e => {
+  $("offlineNote").style.display = o.shop_online === false ? "block" : "none";
+}).catch(() => {});  // defaults already shown; refresh is best-effort
+$("aiEdit").addEventListener("change", () => {
+  aiRequestId = null;
+  invalidatePreview();
+});
+$("presets").addEventListener("change", e => {
     aiRequestId = null;
     quantitiesFor(e.target.value);
-    const pr = o.presets.find(x => x.id === e.target.value);
+    const pr = options.presets.find(x => x.id === e.target.value);
     if (pr && pr.width_mm)
       $("cropFrame").style.aspectRatio = pr.width_mm + "/" + pr.height_mm;
     invalidatePreview();
@@ -227,7 +257,7 @@ fetch("/api/options").then(r => r.json()).then(o => {
                     light_pink:"#f8d6de", cream:"#faf0d6",
                     lavender:"#ddd6f3", original:"#e8ede8"};
   // Server colours win if they ever change (single source).
-  o.backgrounds.forEach(b => { if (b.color) BG_FRAME[b.id] = b.color; });
+  options.backgrounds.forEach(b => { if (b.color) BG_FRAME[b.id] = b.color; });
   $("backgrounds").addEventListener("change", e => {
     $("cropFrame").style.background = BG_FRAME[e.target.value] || "#e8ede8";
     aiRequestId = null;  // new background = new approval needed
@@ -242,8 +272,7 @@ fetch("/api/options").then(r => r.json()).then(o => {
     else
       invalidatePreview();
   });
-  $("quantities").addEventListener("change", invalidatePreview);
-}).catch(() => msg("পেজ লোড হয়নি। আবার চেষ্টা করুন।", "err"));
+$("quantities").addEventListener("change", invalidatePreview);
 
 function applyCropPreview() {
   const z = +$("zoom").value, o = +$("offsetY").value;
@@ -347,7 +376,7 @@ async function waitForAiApproval() {
   // Ask the shop: request appears on the shop computer with a
   // sound/badge; operator approves after taking the money.
   if (!aiRequestId) {
-    const r = await fetch("/api/ai-request", {
+    const r = await fetch(apiUrl("/ai-request"), {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify(choicePayload())});
     const d = await r.json();
@@ -356,7 +385,7 @@ async function waitForAiApproval() {
     if (d.status === "done") return;  // cached, no approval needed
   }
   for (let i = 0; i < 300; i++) {  // up to ~10 minutes
-    const r = await fetch("/api/ai-request/" + aiRequestId);
+    const r = await fetch(apiUrl("/ai-request/" + aiRequestId));
     const d = await r.json();
     if (!r.ok) { aiRequestId = null; throw new Error(d.error || "সমস্যা হয়েছে"); }
     if (d.status === "done") return;
@@ -387,7 +416,7 @@ $("previewBtn").addEventListener("click", async () => {
   try {
     const useAi = !!($("aiEdit") && $("aiEdit").checked);
     if (useAi) await waitForAiApproval();
-    const r = await fetch("/api/preview", {
+    const r = await fetch(apiUrl("/preview"), {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
         ...choicePayload(),
@@ -414,7 +443,7 @@ $("printBtn").addEventListener("click", async () => {
   if (!previewId) return msg("আগে ছবি তৈরি করে দেখুন।", "err");
   $("printBtn").disabled = true;
   try {
-    const r = await fetch("/api/print", {
+    const r = await fetch(apiUrl("/print"), {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({preview_id: previewId})});
     const d = await r.json();
@@ -471,7 +500,7 @@ $("docFile").addEventListener("change", async () => {
     const r = new FileReader();
     r.onload = () => res(r.result); r.readAsDataURL(file);});
   try {
-    const r = await fetch("/api/doc/preview", {method: "POST",
+    const r = await fetch(apiUrl("/doc/preview"), {method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({filename: file.name, file: data})});
     const d = await r.json();
@@ -495,7 +524,7 @@ $("docPrintBtn").addEventListener("click", async () => {
   if (!docId) return;
   $("docPrintBtn").disabled = true;
   try {
-    const r = await fetch("/api/doc/print", {method: "POST",
+    const r = await fetch(apiUrl("/doc/print"), {method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({doc_id: docId,
         copies: Math.max(1, +$("docCopies").value || 1),

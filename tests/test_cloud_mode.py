@@ -69,9 +69,16 @@ def main():
         assert code == 201, shop
         shop_id, token = shop["shop_id"], shop["pairing_token"]
 
-        # customer page loads, APIs rewritten to shop path
+        # customer page loads; API base derives /s/<shop>/ prefix
+        # in-page and default options render without the desktop
         code, page = http("GET", f"{C}/s/{shop_id}/")
-        assert code == 200 and f"/s/{shop_id}/api/".encode() in page
+        assert code == 200 and b"API_BASE" in page \
+            and "DEFAULT_OPTIONS".encode() in page
+        # options served by relay itself (no desktop needed yet)
+        code, opts = http("GET", f"{C}/s/{shop_id}/api/options")
+        assert code == 200 and len(opts["presets"]) == 4 \
+            and len(opts["backgrounds"]) == 8 \
+            and opts["shop_online"] is False, opts
 
         sync = CloudSync(C, shop_id, token, L,
                          Path(tmp + "/sync_state.json"),

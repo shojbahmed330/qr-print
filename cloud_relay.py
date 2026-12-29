@@ -53,6 +53,7 @@ WAIT_SECONDS = 55          # customer long-poll for preview/print
 _lock = threading.Lock()
 _cond = threading.Condition()
 _rate: dict[str, list[float]] = {}
+_agent_seen: dict[str, float] = {}  # shop_id -> last desktop poll
 _api = None  # lazy: DATA may be set by tests after import
 
 
@@ -237,7 +238,10 @@ class Handler(BaseHTTPRequestHandler):
         shop_id = self.headers.get("X-Shop-Id", "")
         auth = self.headers.get("Authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else ""
-        return shop_id if shop_ok(shop_id, token) else None
+        if shop_ok(shop_id, token):
+            _agent_seen[shop_id] = time.time()
+            return shop_id
+        return None
 
     # -------------------------------------------------------------- GET
     def do_GET(self):
@@ -252,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.customer_page(m.group(1))
             m = re.fullmatch(r"/s/([\w-]+)/api/options", path)
             if m:
-                return self.customer_job(m.group(1), "options", {})
+                return self.customer_options(m.group(1))
             m = re.fullmatch(r"/s/([\w-]+)/api/ai-request/([\w-]+)", path)
             if m:
                 return self.ai_status(m.group(1), m.group(2))
@@ -360,6 +364,61 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def customer_options(self, shop_id: str):
+        """Options served by the relay itself: sizes/backgrounds/
+        quantities must render even when the shop PC is offline
+        (owner bug 2026-12-29: steps 2-4 empty). Prices come from
+        API settings; preview/print still go to the desktop."""
+        shops = load_shops()
+        if shop_id not in shops:
+            return self.send_json({"error": "দোকান পাওয়া যায়নি"}, 404)
+        payload = {
+            "presets": [
+                {"id": "passport_shop",
+                 "label": "পাসপোর্ট সাইজ (দোকানের মাপ ৩৮×৪৮)",
+                 "width_mm": 38, "height_mm": 48,
+                 "quantities": [4, 8, 12, 16, 20, 24]},
+                {"id": "passport_40x50",
+                 "label": "পাসপোর্ট সাইজ (৪০×৫০)",
+                 "width_mm": 40, "height_mm": 50,
+                 "quantities": [4, 8, 12, 16, 20]},
+                {"id": "passport_govt",
+                 "label": "সরকারি ফর্ম (৪৫×৫৫)",
+                 "width_mm": 45, "height_mm": 55,
+                 "quantities": [4, 8, 12, 16]},
+                {"id": "passport_visa",
+                 "label": "ভিসা (৩৫×৪৫)",
+                 "width_mm": 35, "height_mm": 45,
+                 "quantities": [4, 8, 12, 16, 20, 24]}],
+            "backgrounds": [
+                {"id": "white", "label": "সাদা", "color": "#ffffff"},
+                {"id": "light_blue", "label": "হালকা নীল",
+                 "color": "#add8f0"},
+                {"id": "soft_grey", "label": "হালকা ধূসর",
+                 "color": "#dce0e3"},
+                {"id": "light_green", "label": "হালকা সবুজ",
+                 "color": "#c6e8cd"},
+                {"id": "light_pink", "label": "হালকা গোলাপি",
+                 "color": "#f8d6de"},
+                {"id": "cream", "label": "ক্রিম", "color": "#faf0d6"},
+                {"id": "lavender", "label": "হালকা বেগুনি",
+                 "color": "#ddd6f3"},
+                {"id": "original", "label": "আসলটাই থাকুক",
+                 "color": None}],
+            "ai_edit_available": True,
+            # Desktop polls every few seconds when running; options
+            # render regardless, page warns printing needs the PC.
+            "shop_online": time.time() - _agent_seen.get(shop_id, 0) < 90,
+            "ai_edit_price_taka": 2,
+            "shop_name": shops[shop_id].get("shop_name", ""),
+            "prices_taka": {"4": 20, "8": 40, "12": 55, "16": 70,
+                            "20": 85, "24": 100},
+            "default_preset": "passport_shop",
+            "default_background": "white",
+        }
+        return self.send_json(api().apply_settings_to_result(
+            shop_id, "options", payload))
 
     def customer_job(self, shop_id: str, kind: str, payload: dict):
         if shop_id not in load_shops():
