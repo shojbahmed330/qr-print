@@ -129,8 +129,13 @@ Customer প্রথম পর্দায় **ছবি প্রিন্ট
 দাম পরে ঠিক করা যাবে — আপাতত default সাদা-কালো পৃষ্ঠাপ্রতি
 ৫ টাকা, রঙিন ২০ টাকা; app-এর Settings থেকে যেকোনো সময় বদলানো যায়।
 
-Word ফাইল দোকানের computer-এ LibreOffice দিয়ে PDF হয়ে print
-হয়। LibreOffice free, দোকানের computer-এ বসিয়ে রাখুন।
+**Microsoft Word বাধ্যতামূলক:** Word ফাইল (DOC/DOCX) দোকানের
+computer-এ Microsoft Word দিয়েই সরাসরি print হয়, যাতে format
+একদম হুবহু থাকে; customer-এর বাছা পৃষ্ঠার range (যেমন ১০
+পৃষ্ঠার ফাইলে শুধু ৫-৭) আর কপির সংখ্যাও Word-এই যায়। এই
+software ব্যবহার করতে হলে দোকানের computer-এ Microsoft Word
+বসানো থাকতেই হবে। Word না থাকলে LibreOffice দিয়ে fallback
+হবে, তখন format একটু সরে যেতে পারে — সেটা ঠিক পথ নয়।
 সতর্কতা: Word-এর font ওই computer-এ না থাকলে লেখা সরে যেতে
 পারে — বিশেষ করে পুরোনো Bijoy/SutonnyMJ ফাইলে। Unicode বাংলা
 font থাকলে ঠিক থাকে। Macro-ওয়ালা Word ফাইল নেওয়া হয় না

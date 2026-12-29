@@ -7,11 +7,13 @@ price (per-page rates in shop config), order goes to the desktop
 app/printer like photo orders.
 
 Security: extension + magic-byte check, 20MB cap, DOCX with macros
-(vbaProject) rejected outright, conversion only via LibreOffice
-headless with an isolated profile and timeout — macros/active
-content are never executed by us; if LibreOffice is missing the
-customer gets a clear Bangla error (PDF still works without it).
-Files live in the preview folder and expire with it (2h).
+(vbaProject) rejected outright. Owner decision 2026-12-29: Word
+documents print through Microsoft Word itself (COM automation,
+macros force-disabled, no dialogs, close without saving) so the
+format is exactly as authored; shop PCs are REQUIRED to have
+Microsoft Word installed. LibreOffice headless (isolated profile,
+timeout) is only a fallback when Word is missing, with a clear
+Bangla notice; PDF works regardless. Files expire with preview.
 
 Honest limits: Word layout depends on fonts on the shop PC.
 Bangla Unicode fonts render fine if installed; old Bijoy/
@@ -25,6 +27,8 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+import tempfile
 import shutil
 import subprocess
 import zipfile
@@ -108,17 +112,199 @@ def extract_pages(pdf: Path, pages: list[int], out: Path) -> Path:
     return out
 
 
+def pages_text(pages: list[int]) -> str:
+    """[1,2,4] (0-based) -> '2-3,5' for Word PrintOut Pages=."""
+    nums = [p + 1 for p in pages]
+    parts, start, prev = [], None, None
+    for n in nums + [None]:
+        if start is None:
+            start = prev = n
+        elif n is not None and n == prev + 1:
+            prev = n
+        else:
+            parts.append(str(start) if start == prev
+                         else f"{start}-{prev}")
+            start = prev = n
+    return ",".join(parts)
+
+
+WORD_MISSING_BN = ("দোকানের computer-এ Microsoft Word নেই। "
+                   "এই software চালাতে Microsoft Word বসানো "
+                   "বাধ্যতামূলক। Word বসিয়ে আবার চেষ্টা করুন, "
+                   "বা customer-কে PDF করে দিতে বলুন।")
+WORD_FALLBACK_BN = ("Microsoft Word পাওয়া যায়নি বলে LibreOffice "
+                    "দিয়ে করা হয়েছে — format একটু সরে যেতে পারে। "
+                    "ঠিক format-এর জন্য দোকানের computer-এ "
+                    "Microsoft Word বসান (বাধ্যতামূলক)।")
+
+
+def _word_via_win32com(action, src: Path, out_pdf: Path | None,
+                       printer: str, pages: str, copies: int):
+    """Run Word COM via pywin32. Raises on any failure."""
+    import win32com.client  # pywin32 (desktop requirement)
+    word = win32com.client.DispatchEx("Word.Application")
+    try:
+        word.Visible = False
+        word.DisplayAlerts = 0            # wdAlertsNone: no dialogs
+        word.AutomationSecurity = 3       # force-disable macros
+        doc = word.Documents.Open(
+            str(src), ConfirmConversions=False, ReadOnly=True,
+            AddToRecentFiles=False, Visible=False)
+        try:
+            if action == "export_pdf":
+                doc.ExportAsFixedFormat(str(out_pdf), 17)  # wdExportPDF
+            else:
+                if printer:
+                    word.ActivePrinter = printer
+                doc.PrintOut(Background=False, Range=4,  # wdPrintRangeOfPages
+                             Pages=pages, Copies=max(1, copies),
+                             Collate=True)
+        finally:
+            doc.Close(SaveChanges=False)
+    finally:
+        word.Quit()
+
+
+_PS_WORD = r"""
+$ErrorActionPreference = 'Stop'
+$word = New-Object -ComObject Word.Application
+try {
+  $word.Visible = $false
+  $word.DisplayAlerts = 0
+  $word.AutomationSecurity = 3
+  $doc = $word.Documents.Open($env:QRPRINT_DOC, $false, $true,
+                              $false, '', '', $false, '', '',
+                              0, 0, $false)
+  try {
+    if ($env:QRPRINT_ACTION -eq 'export_pdf') {
+      $doc.ExportAsFixedFormat($env:QRPRINT_PDF, 17)
+    } else {
+      if ($env:QRPRINT_PRINTER) { $word.ActivePrinter = $env:QRPRINT_PRINTER }
+      $doc.PrintOut($false, $false, 4, '', '', '',
+                    0, [int]$env:QRPRINT_COPIES, $env:QRPRINT_PAGES,
+                    0, $true, $true)
+    }
+  } finally { $doc.Close($false) }
+} finally { $word.Quit() }
+"""
+
+
+def _word_via_powershell(action, src: Path, out_pdf: Path | None,
+                         printer: str, pages: str, copies: int):
+    ps = shutil.which("powershell") or shutil.which("pwsh")
+    if not ps:
+        raise RuntimeError("PowerShell not found")
+    env = dict(os.environ, QRPRINT_DOC=str(src),
+               QRPRINT_ACTION=action,
+               QRPRINT_PDF=str(out_pdf or ""),
+               QRPRINT_PRINTER=printer or "",
+               QRPRINT_PAGES=pages or "",
+               QRPRINT_COPIES=str(max(1, copies)))
+    with tempfile.NamedTemporaryFile(
+            "w", suffix=".ps1", delete=False,
+            encoding="utf-8") as fh:
+        fh.write(_PS_WORD)
+        script = fh.name
+    try:
+        subprocess.run([ps, "-NoProfile", "-NonInteractive",
+                        "-ExecutionPolicy", "Bypass",
+                        "-File", script],
+                       check=True, timeout=300, env=env,
+                       capture_output=True, text=True)
+    finally:
+        Path(script).unlink(missing_ok=True)
+
+
+def _run_word(action, src: Path, out_pdf: Path | None = None,
+              printer: str = "", pages: str = "",
+              copies: int = 1) -> str:
+    """Word COM: pywin32 first, PowerShell COM fallback.
+    Returns route; raises RuntimeError if Word unavailable."""
+    if not sys.platform.startswith("win"):
+        raise RuntimeError("Microsoft Word COM is Windows-only")
+    errors = []
+    for name, fn in (("word-win32com", _word_via_win32com),
+                     ("word-powershell-com", _word_via_powershell)):
+        try:
+            fn(action, src, out_pdf, printer, pages, copies)
+            return name
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{name}: {exc}")
+    raise RuntimeError("; ".join(errors))
+
+
+def _set_printer_colour(printer: str, colour: bool):
+    """Best-effort B/W via printer DEVMODE (pywin32). Returns a
+    restore callable or None. Word PrintOut has no colour option,
+    so this is the only route; without pywin32 B/W is not forced."""
+    try:
+        import win32print
+        handle = win32print.OpenPrinter(printer)
+        info = win32print.GetPrinter(handle, 2)
+        devmode = info["pDevMode"]
+        original = devmode.Color
+        devmode.Color = 2 if colour else 1  # DMCOLOR_COLOR/MONOCHROME
+        info["pDevMode"] = devmode
+        win32print.SetPrinter(handle, 2, info, 0)
+        win32print.ClosePrinter(handle)
+    except Exception:
+        return None
+
+    def restore():
+        try:
+            import win32print
+            handle = win32print.OpenPrinter(printer)
+            info = win32print.GetPrinter(handle, 2)
+            info["pDevMode"].Color = original
+            win32print.SetPrinter(handle, 2, info, 0)
+            win32print.ClosePrinter(handle)
+        except Exception:
+            pass
+    return restore
+
+
+def print_word_document(src: Path, printer: str, pages: str,
+                        copies: int, colour: bool) -> str:
+    """Print DOC/DOCX through Microsoft Word itself (exact format,
+    selected pages, copies). B/W forced via printer DEVMODE when
+    pywin32 is available; otherwise route name flags the limit."""
+    restore = _set_printer_colour(printer, colour) if printer else None
+    try:
+        route = _run_word("print", src, printer=printer,
+                          pages=pages, copies=copies)
+    finally:
+        if restore:
+            restore()
+    if not colour and not restore:
+        route += " (B/W not forced: pywin32/printer setting "
+        route += "unavailable — check printer colour setting)"
+    return route
+
+
+
 def convert_to_pdf(src: Path, work_dir: Path,
                    timeout: int = 120) -> Path:
-    """DOC/DOCX -> PDF via LibreOffice headless (isolated profile,
-    no macro execution). PDF passes through unchanged."""
+    return convert_to_pdf_with_route(src, work_dir, timeout)[0]
+
+
+def convert_to_pdf_with_route(src: Path, work_dir: Path,
+                              timeout: int = 120):
+    """DOC/DOCX -> PDF for page count/preview. Microsoft Word
+    itself first (exact format); LibreOffice only as fallback
+    with Bangla notice. Returns (pdf, route, notice_bn)."""
     if src.suffix.lower() == ".pdf":
-        return src
+        return src, "pdf", ""
+    pdf = work_dir / (src.stem + ".pdf")
+    if sys.platform.startswith("win"):
+        try:
+            route = _run_word("export_pdf", src, out_pdf=pdf)
+            if pdf.is_file() and pdf.stat().st_size >= 500:
+                return pdf, route, ""
+        except Exception:
+            pass  # fall through to LibreOffice fallback
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
-        raise ValueError(
-            "দোকানের computer-এ LibreOffice নেই বলে Word ফাইল "
-            "print করা যাচ্ছে না। PDF করে দিন, বা দোকানে বলুন।")
+        raise ValueError(WORD_MISSING_BN)
     profile = work_dir / "lo-profile"
     env = dict(os.environ, HOME=str(work_dir))
     try:
@@ -134,10 +320,10 @@ def convert_to_pdf(src: Path, work_dir: Path,
     except subprocess.CalledProcessError:
         raise ValueError("Word ফাইলটা তৈরি করা যায়নি। "
                          "PDF করে আবার দিন।") from None
-    pdf = work_dir / (src.stem + ".pdf")
     if not pdf.is_file() or pdf.stat().st_size < 500:
         raise ValueError("Word ফাইলটা তৈরি করা যায়নি। PDF করে দিন।")
-    return pdf
+    notice = WORD_FALLBACK_BN if sys.platform.startswith("win") else ""
+    return pdf, "libreoffice-fallback", notice
 
 
 def to_grayscale(pdf: Path, out: Path) -> bool:

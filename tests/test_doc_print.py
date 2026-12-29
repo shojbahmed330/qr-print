@@ -52,6 +52,13 @@ def main():
     assert doc_print.validate_document("a.pdf", make_pdf(1)) == ".pdf"
     assert doc_print.parse_page_range("1-2,4", 5) == [0, 1, 3]
     assert doc_print.parse_page_range("", 3) == [0, 1, 2]
+    # Word path: 10-page file, print pages 5-7 only
+    assert doc_print.pages_text(
+        doc_print.parse_page_range("5-7", 10)) == "5-7"
+    assert doc_print.pages_text(
+        doc_print.parse_page_range("1-3,5", 10)) == "1-3,5"
+    assert doc_print.pages_text(
+        doc_print.parse_page_range("", 3)) == "1-3"
     price = doc_print.doc_price(3, 2, False,
                                 {"doc_bw_price_taka": 5,
                                  "doc_colour_price_taka": 20})
@@ -111,7 +118,12 @@ def main():
         assert handled == 2, handled
         log = (Path(tmp) / "agent_downloads" / "mock_print.log") \
             .read_text()
-        assert log.count("MOCK print") == 3, log  # 2 copies + 1
+        assert log.count("MOCK print") == 2, log  # PDF x2 copies
+        # Word order goes through Word path with page range+copies
+        assert "MOCK word-print" in log and "pages=1" in log, log
+        word_order = [o for o in queue["orders"]
+                      if o.get("source_file")][0]
+        assert word_order["pages_text"] == "1", word_order
         print("PASS doc print: PDF range/copies/price, DOCX convert, "
               "macro rejected, queue + mock printer copies")
     finally:

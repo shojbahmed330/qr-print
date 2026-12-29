@@ -393,6 +393,27 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 return self.send_file(QUEUE / m.group(1) / "sheet.pdf",
                                       "application/pdf")
+            m = re.fullmatch(r"/api/queue/([\w-]+)/source", path)
+            if m:
+                if not self.require_shop():
+                    return
+                folder = QUEUE / m.group(1)
+                try:
+                    order = json.loads(
+                        (folder / "order.json").read_text(
+                            encoding="utf-8"))
+                    src_name = Path(str(order.get("source_file")
+                                        or "")).name
+                except Exception:
+                    src_name = ""
+                if not src_name:
+                    return self.send_json(
+                        {"error": "source ফাইল নেই"}, 404)
+                ctype = ("application/vnd.openxmlformats-"
+                         "officedocument.wordprocessingml.document"
+                         if src_name.endswith(".docx")
+                         else "application/msword")
+                return self.send_file(folder / src_name, ctype)
             m = re.fullmatch(r"/api/queue/([\w-]+)/jpg", path)
             if m:
                 if not self.require_shop():
@@ -833,18 +854,21 @@ class Handler(BaseHTTPRequestHandler):
         folder.mkdir(parents=True, exist_ok=True)
         src = folder / f"source{ext}"
         src.write_bytes(blob)
-        pdf = doc_print.convert_to_pdf(src, folder)
+        pdf, route, notice = doc_print.convert_to_pdf_with_route(
+            src, folder)
         if pdf != folder / "document.pdf":
             shutil.copyfile(pdf, folder / "document.pdf")
         pages = doc_print.pdf_page_count(folder / "document.pdf")
         cfg = shop_config.load()
         meta = {"doc_id": doc_id, "filename": Path(name).name,
-                "pages": pages, "created_epoch": time.time()}
+                "pages": pages, "ext": ext, "route": route,
+                "notice": notice, "created_epoch": time.time()}
         (folder / "doc_meta.json").write_text(
             json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         self.send_json({
             "doc_id": doc_id, "filename": meta["filename"],
             "pages": pages,
+            "notice": notice,
             "bw_rate_taka": cfg.get("doc_bw_price_taka", 5),
             "colour_rate_taka": cfg.get("doc_colour_price_taka", 20)})
 
@@ -902,6 +926,16 @@ class Handler(BaseHTTPRequestHandler):
             thumb.save(dest / "sheet.jpg", "JPEG", quality=88)
             shutil.copyfile(folder / "document.pdf",
                             dest / "source.pdf")
+            # Word orders print through Microsoft Word itself on
+            # the shop PC (exact format + page range); keep the
+            # original file in the queue for the print agent.
+            # sheet.pdf stays as fallback/preview.
+            doc_ext = str(meta.get("ext") or ".pdf")
+            source_file = ""
+            if doc_ext in (".doc", ".docx"):
+                source_file = f"source{doc_ext}"
+                shutil.copyfile(folder / source_file,
+                                dest / source_file)
             order = {
                 "order_id": order_id, "status": "queued",
                 "kind": "document", "filename": meta["filename"],
@@ -913,6 +947,9 @@ class Handler(BaseHTTPRequestHandler):
                 "pages": len(pages), "copies": copies,
                 "colour": colour, "grayscale_done": grayscale_done,
                 "page_range": data.get("page_range") or "সব",
+                "pages_text": doc_print.pages_text(pages),
+                "doc_ext": doc_ext, "source_file": source_file,
+                "notice": meta.get("notice") or "",
                 "price_taka": price["price_taka"],
                 "ai_price_taka": 0, "ai_edit": None,
                 "pdf": "sheet.pdf", "preview": "sheet.jpg",

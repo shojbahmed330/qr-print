@@ -259,6 +259,54 @@ def process_once(cfg: dict, mock: bool = False) -> int:
         try:
             report(cfg, oid, "printing")
             DOWNLOADS.mkdir(parents=True, exist_ok=True)
+            if order.get("source_file"):
+                # Word order: print through Microsoft Word itself
+                # (exact format, customer's page range + copies).
+                import doc_print
+                ext = Path(order["source_file"]).suffix
+                src = DOWNLOADS / f"{oid}{ext}"
+                download(f"{cfg['server_url']}/api/queue/{oid}/source",
+                         src, cfg)
+                if src.stat().st_size < 200:
+                    raise RuntimeError("Downloaded Word file empty")
+                pages = str(order.get("pages_text") or "")
+                copies = max(1, int(order.get("copies") or 1))
+                colour = bool(order.get("colour", True))
+                if mock:
+                    log = DOWNLOADS / "mock_print.log"
+                    with log.open("a", encoding="utf-8") as fh:
+                        fh.write(
+                            f"MOCK word-print {src.name} pages={pages} "
+                            f"copies={copies} colour={colour} "
+                            f"printer={cfg.get('printer')!r}\n")
+                    route = "mock-word"
+                else:
+                    if not cfg.get("printer"):
+                        raise RuntimeError(
+                            "No printer chosen. Run: "
+                            "python print_agent.py --setup")
+                    try:
+                        route = doc_print.print_word_document(
+                            src, cfg["printer"], pages, copies,
+                            colour)
+                    except Exception as word_exc:
+                        # Word missing/failed: fall back to the
+                        # extracted PDF sheet, loudly, never silent.
+                        print(f"  Word print failed ({word_exc}); "
+                              "falling back to PDF sheet. "
+                              + doc_print.WORD_FALLBACK_BN)
+                        pdf = DOWNLOADS / f"{oid}.pdf"
+                        download(
+                            f"{cfg['server_url']}/api/queue/{oid}/pdf",
+                            pdf, cfg)
+                        route = print_pdf(cfg, pdf, mock=False)
+                        for _ in range(copies - 1):
+                            route = print_pdf(cfg, pdf, mock=False)
+                        route += " (PDF fallback, Word unavailable)"
+                report(cfg, oid, "done")
+                print(f"  done via {route}")
+                handled += 1
+                continue
             pdf = DOWNLOADS / f"{oid}.pdf"
             download(f"{cfg['server_url']}/api/queue/{oid}/pdf", pdf, cfg)
             if pdf.stat().st_size < 200 or \
