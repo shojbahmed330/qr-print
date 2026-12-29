@@ -140,6 +140,18 @@ class CloudSync:
             elif kind == "print":
                 local_preview = self.state["previews"].get(
                     payload.get("preview_id"))
+                if not local_preview and payload.get("cloud_preview"):
+                    # Preview was made in the cloud (shop PC was
+                    # offline then); rebuild it locally now so
+                    # print quality/AI rules stay on the shop PC.
+                    code, data = self._local(
+                        "POST", "/api/preview",
+                        payload["cloud_preview"])
+                    if code == 200:
+                        local_preview = data["preview_id"]
+                        self.state["previews"][
+                            payload["preview_id"]] = local_preview
+                        self._save_state()
                 if not local_preview:
                     self._result(job_id, error="প্রিভিউ পাওয়া যায়নি। "
                                                "আবার ছবি তৈরি করুন।")

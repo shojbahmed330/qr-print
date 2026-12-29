@@ -560,6 +560,14 @@ class ApiV1:
                           settings["doc_bw_price_taka"],
                       "doc_colour_price_taka":
                           settings["doc_colour_price_taka"]}
+        elif kind == "preview" and result.get("count"):
+            photo = settings["prices_taka"].get(
+                str(result["count"]), result.get("price_taka"))
+            ai = (settings["ai_edit_price_taka"]
+                  if result.get("ai_edit") else 0)
+            result = {**result, "photo_price_taka": photo,
+                      "ai_price_taka": ai,
+                      "price_taka": (photo or 0) + ai}
         elif kind == "doc/preview":
             result = {**result,
                       "bw_rate_taka": settings["doc_bw_price_taka"],

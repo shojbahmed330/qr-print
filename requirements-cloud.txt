@@ -1,1 +1,7 @@
-# Cloud relay is stdlib-only: nothing to install.
+# Cloud relay + cloud preview (background replace in cloud,
+# selfie-segmenter cutout fits Render free 512MB; rembg/u2net
+# stays on the shop PC for print quality).
+pillow>=10.0
+numpy>=1.26
+opencv-python-headless>=4.8
+ai-edge-litert>=2.5

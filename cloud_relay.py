@@ -206,6 +206,96 @@ def queued_jobs(shop_id: str) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------- cloud preview
+PRESET_LABELS = {
+    "passport_shop": "পাসপোর্ট সাইজ (দোকানের মাপ ৩৮×৪৮)",
+    "passport_40x50": "পাসপোর্ট সাইজ (৪০×৫০)",
+    "passport_govt": "সরকারি ফর্ম (৪৫×৫৫)",
+    "passport_visa": "ভিসা (৩৫×৪৫)",
+}
+PRESET_QUANTITIES = {
+    "passport_shop": [4, 8, 12, 16, 20, 24],
+    "passport_40x50": [4, 8, 12, 16, 20],
+    "passport_govt": [4, 8, 12, 16],
+    "passport_visa": [4, 8, 12, 16, 20, 24],
+}
+BACKGROUND_LABELS = {
+    "white": "সাদা", "light_blue": "হালকা নীল",
+    "soft_grey": "হালকা ধূসর", "light_green": "হালকা সবুজ",
+    "light_pink": "হালকা গোলাপি", "cream": "ক্রিম",
+    "lavender": "হালকা বেগুনি", "original": "আসলটাই থাকুক",
+}
+PRICES = {4: 20, 8: 40, 12: 55, 16: 70, 20: 85, 24: 100}
+
+
+def cloud_preview(shop_id: str, meta: dict, payload: dict) -> dict:
+    """Generate the preview sheet in the cloud (crop/zoom/offset,
+    background replace, enhance, A4 layout — same sheet_engine
+    as desktop, selfie-segmenter cutout fits Render free)."""
+    import base64
+    import io
+    preset = str(payload.get("preset") or "passport_shop")
+    background = str(payload.get("background") or "white")
+    try:
+        count = int(payload.get("count") or 0)
+        zoom = float(payload.get("zoom", 1.0))
+        offset_y = float(payload.get("offset_y", 0.0))
+    except (TypeError, ValueError):
+        raise ValueError("বাছাই ঠিকমতো করুন।")
+    if preset not in PRESET_LABELS:
+        raise ValueError("মাপ ঠিকমতো বাছুন।")
+    if background not in BACKGROUND_LABELS:
+        raise ValueError("ব্যাকগ্রাউন্ড ঠিকমতো বাছুন।")
+    if count not in PRESET_QUANTITIES[preset]:
+        raise ValueError("সংখ্যা শুধু ৪, ৮, ১২, ১৬, ২০ বা ২৪ "
+                         "হতে পারবে।")
+    if not (0.7 <= zoom <= 1.8) or not (-50 <= offset_y <= 50):
+        raise ValueError("ছবি ছোট-বড়/ওপর-নিচে ঠিকমতো বাছুন।")
+    image_b64 = str(payload.get("image") or "")
+    if "," in image_b64 and image_b64[:30].lower().startswith("data:"):
+        image_b64 = image_b64.split(",", 1)[1]
+    try:
+        raw = base64.b64decode(image_b64, validate=True)
+    except Exception:
+        raise ValueError("ছবি পাওয়া যায়নি। আবার ছবি দিন।")
+    if len(raw) < 100 or len(raw) > 15 * 1024 * 1024:
+        raise ValueError("ছবিটা অনেক বড়। ছোট ছবি দিন।")
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            im.verify()
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format not in ("JPEG", "PNG", "WEBP") or \
+                    max(im.size) > 8000 or min(im.size) < 50:
+                raise ValueError("ঠিকমতো ছবি দিন।")
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("ঠিকমতো ছবি দিন।")
+    folder = job_dir(shop_id, meta["job_id"])
+    folder.mkdir(parents=True, exist_ok=True)
+    src = folder / "source.jpg"
+    src.write_bytes(raw)
+    import sheet_engine as se
+    result = se.make_sheet(str(src), preset, count, background,
+                           str(folder / "sheet"), zoom=zoom,
+                           offset_y=offset_y)
+    meta["cloud_preview"] = True
+    price = PRICES[count]
+    return {
+        "preview_id": meta["job_id"],
+        "preview_url": f"/s/{shop_id}/preview/{meta['job_id']}.jpg",
+        "preset": preset, "preset_label": PRESET_LABELS[preset],
+        "background": background,
+        "background_label": BACKGROUND_LABELS[background],
+        "count": count, "price_taka": price,
+        "photo_price_taka": price, "ai_price_taka": 0,
+        "ai_edit": False, "zoom": zoom, "offset_y": offset_y,
+        "layout": result.get("layout"),
+        "background_method": result.get("background_method"),
+    }
+
+
 # ------------------------------------------------------------------ HTTP
 class Handler(BaseHTTPRequestHandler):
     server_version = "PhotoPrintCloud/1"
@@ -434,6 +524,32 @@ class Handler(BaseHTTPRequestHandler):
                     {"error": "এই প্রিন্ট link আগেই ব্যবহার হয়েছে "
                               "বা মেয়াদ শেষ।"}, 410)
         meta = create_job(shop_id, kind, payload)
+        if kind == "preview" and not payload.get("ai_edit"):
+            # Cloud preview (owner bug 2026-12-29: background
+            # change / 'ছবি তৈরি করে দেখান' did nothing while the
+            # shop PC was offline). Preview runs HERE like the
+            # demo; desktop is only for print + AI approval.
+            try:
+                result = cloud_preview(shop_id, meta, payload)
+            except ValueError as exc:
+                meta.update(status="failed", error=str(exc))
+                save_job(meta)
+                return self.send_json({"error": str(exc)}, 400)
+            meta.update(status="done", result=result)
+            save_job(meta)
+            return self.send_json(api().apply_settings_to_result(
+                shop_id, kind, result))
+        if kind == "print":
+            # Cloud-made preview: hand the desktop the original
+            # choices so it can rebuild the sheet locally (rembg
+            # quality) before printing.
+            prev = load_job(shop_id,
+                            str(payload.get("preview_id") or ""))
+            if prev and prev.get("cloud_preview"):
+                payload = {**payload,
+                           "cloud_preview": prev["payload"]}
+                meta["payload"] = payload
+                save_job(meta)
         if kind in ("print", "doc/print"):
             preview_id = str(payload.get("preview_id")
                              or payload.get("doc_id") or "")

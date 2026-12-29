@@ -175,9 +175,15 @@ def main():
         "http://127.0.0.1:18781", C))
     check("print-link page opens with token script",
           code == 200 and token in page)
+    import base64
+    img = "data:image/jpeg;base64," + base64.b64encode(
+        (BASE / "tests" / "bg-edge-source.jpg").read_bytes()).decode()
     code, prev = http("POST", f"{C}/s/{sid}/api/preview?pl={token}",
-                      {"count": 8})
-    check("preview via print-link", code == 200)
+                      {"image": img, "preset": "passport_shop",
+                       "background": "light_blue", "count": 8})
+    check("preview via print-link (cloud-made, bg applied)",
+          code == 200 and prev.get("preview_url")
+          and prev.get("price_taka") == 45, str(prev)[:200])
     # preview job id is the relay job; find via orders later — use
     # agent-visible job: preview result preview_id replaced? relay
     # keeps result as-is in fake agent; print needs preview_id of
@@ -187,7 +193,7 @@ def main():
                    if d.name.startswith("pr-")][0]
     code, printed = http(
         "POST", f"{C}/s/{sid}/api/print?pl={token}",
-        {"preview_id": preview_job})
+        {"preview_id": preview_job, "ai_request_id": "ai-test"})
     check("print via print-link", code == 200
           and printed.get("status") == "queued", str(printed))
     code, _ = http("POST", f"{C}/s/{sid}/api/print?pl={token}",

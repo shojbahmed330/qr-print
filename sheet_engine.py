@@ -162,14 +162,67 @@ def crop_to_aspect(img: Image.Image, target_w_mm: float,
 
 # ------------------------------------------------------- background
 _rembg_session = None
+_selfie_interp = None
+_bg_method = "rembg u2net_human_seg"
+SELFIE_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/"
+    "image_segmenter/selfie_segmenter/float16/latest/"
+    "selfie_segmenter.tflite")
+
+
+def _selfie_remove(img: Image.Image) -> Image.Image:
+    """MediaPipe selfie segmenter (244KB model, ~120MB RAM) —
+    cloud fallback where rembg/u2net_human_seg (~770MB RSS)
+    does not fit Render free 512MB. Model downloads once and
+    is cached; quality verified close to rembg on shop photos."""
+    global _selfie_interp
+    import threading
+    import urllib.request
+    import numpy as np
+    from ai_edge_litert.interpreter import Interpreter
+    if _selfie_interp is None:
+        path = os.environ.get("SELFIE_MODEL_PATH") or os.path.join(
+            os.path.expanduser("~"), ".cache", "qr-print",
+            "selfie_segmenter.tflite")
+        if not os.path.isfile(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            urllib.request.urlretrieve(SELFIE_MODEL_URL, tmp)
+            os.replace(tmp, path)
+        interp = Interpreter(model_path=path, num_threads=2)
+        interp.allocate_tensors()
+        _selfie_interp = (interp, threading.Lock())
+    interp, lock = _selfie_interp
+    inp = interp.get_input_details()[0]
+    out = interp.get_output_details()[0]
+    h, w = int(inp["shape"][1]), int(inp["shape"][2])
+    arr = np.array(img.convert("RGB").resize((w, h)),
+                   dtype=np.float32) / 255.0
+    with lock:  # LiteRT interpreter is not thread-safe
+        interp.set_tensor(inp["index"], arr[None])
+        interp.invoke()
+        mask = interp.get_tensor(out["index"])[0]
+    if mask.ndim == 3:
+        mask = mask[:, :, 0]
+    alpha = Image.fromarray(
+        (np.clip(mask, 0, 1) * 255).astype("uint8")).resize(img.size)
+    cut = img.convert("RGBA")
+    cut.putalpha(alpha)
+    return cut
 
 
 def remove_background(img: Image.Image) -> Image.Image:
-    """Local rembg (u2net_human_seg). Raises if rembg unavailable."""
-    global _rembg_session
-    from rembg import new_session, remove
+    """rembg (u2net_human_seg) where available (shop PC);
+    selfie-segmenter fallback on the cloud. Raises if neither."""
+    global _rembg_session, _bg_method
+    try:
+        from rembg import new_session, remove
+    except Exception:
+        _bg_method = "mediapipe selfie_segmenter"
+        return _selfie_remove(img)
     if _rembg_session is None:
         _rembg_session = new_session("u2net_human_seg")
+    _bg_method = "rembg u2net_human_seg"
     return remove(img.convert("RGB"), session=_rembg_session)
 
 
@@ -451,7 +504,7 @@ def apply_background(img: Image.Image, bg: str) -> tuple[Image.Image, str]:
     cut = refine_mask(remove_background(img))
     base = Image.new("RGB", cut.size, color)
     base.paste(cut, mask=cut.split()[3])
-    return base, f"rembg u2net_human_seg -> {bg}"
+    return base, f"{_bg_method} -> {bg}"
 
 
 def auto_enhance(img: Image.Image) -> Image.Image:
