@@ -52,6 +52,8 @@ def main():
     os.environ["CLOUD_DATA_DIR"] = tmp + "/cloud"
     os.environ["CLOUD_ADMIN_TOKEN"] = "admin-test"
     os.environ["QRPRINT_WEBHOOK_FAST"] = "1"
+    # dev-only: allow http://127.0.0.1 webhook receiver
+    os.environ["QRPRINT_ALLOW_LOCAL_WEBHOOK"] = "1"
     import cloud_relay
 
     cloud = ThreadingHTTPServer(("127.0.0.1", 18781),
@@ -146,6 +148,9 @@ def main():
                               "filename": "a.pdf",
                               "bw_rate_taka": 5,
                               "colour_rate_taka": 20}
+                elif kind == "ai-request":
+                    result = {"request_id": job["job_id"],
+                              "status": "done"}
                 elif kind == "doc/print":
                     result = {"order_id": "ord-local-2",
                               "status": "queued", "price_taka": 36}
@@ -153,7 +158,7 @@ def main():
                     result = {}
                 http("POST",
                      f"{C}/api/agent/jobs/{job['job_id']}/result",
-                     {"result": result, "error": None}, agent)
+                     {"result": result, "error": None, "claim_token": job.get("claim_token")}, agent)
             time.sleep(0.1)
 
     threading.Thread(target=fake_agent, daemon=True).start()
@@ -191,9 +196,15 @@ def main():
     jobs_root = Path(tmp) / "cloud" / "jobs" / sid
     preview_job = [d.name for d in jobs_root.iterdir()
                    if d.name.startswith("pr-")][0]
+    code, ai = http("POST", f"{C}/s/{sid}/api/ai-request",
+                    {"image": img, "preset": "passport_shop",
+                     "background": "light_blue", "count": 8})
+    check("ai-request done via agent (verified AI)",
+          code == 201 and ai.get("status") == "done", str(ai))
     code, printed = http(
         "POST", f"{C}/s/{sid}/api/print?pl={token}",
-        {"preview_id": preview_job, "ai_request_id": "ai-test"})
+        {"preview_id": preview_job,
+         "ai_request_id": ai["request_id"]})
     check("print via print-link", code == 200
           and printed.get("status") == "queued", str(printed))
     code, _ = http("POST", f"{C}/s/{sid}/api/print?pl={token}",
@@ -236,8 +247,10 @@ def main():
     check("webhook delivered", len(received) == 1)
     if received:
         headers, body = received[0]
+        # signing key is SHA256(secret); secret hashed at rest
         expect = "sha256=" + hmac.new(
-            wh_secret.encode(), body, hashlib.sha256).hexdigest()
+            hashlib.sha256(wh_secret.encode()).hexdigest().encode(),
+            body, hashlib.sha256).hexdigest()
         payload = json.loads(body.decode())
         check("webhook signature + event",
               headers.get("X-Qrprint-Signature") == expect
@@ -249,9 +262,18 @@ def main():
           and summ["photos"] == 8 and summ["ai_edits"] == 1
           and summ["ai_income_taka"] == 2, str(summ))
 
-    # doc order: 3 pages x 2 copies BW @6 = 36
+    # doc order: 3 pages x 2 copies BW @6 = 36 (real PDF,
+    # cloud doc preview counts pages in the relay)
+    import io as _io
+    from pypdf import PdfWriter as _W
+    _w = _W()
+    for _ in range(3):
+        _w.add_blank_page(595, 842)
+    _buf = _io.BytesIO(); _w.write(_buf)
+    _pdf = "data:application/pdf;base64," + base64.b64encode(
+        _buf.getvalue()).decode()
     code, docprev = http("POST", f"{C}/s/{sid}/api/doc/preview",
-                         {"filename": "a.pdf"})
+                         {"filename": "a.pdf", "file": _pdf})
     check("doc preview rate from settings",
           code == 200 and docprev["bw_rate_taka"] == 6)
     doc_job = [d.name for d in jobs_root.iterdir()

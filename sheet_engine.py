@@ -678,7 +678,8 @@ class Layout:
 def plan_layout(photo_w_mm: float, photo_h_mm: float, count: int,
                 gap_x_mm: float = 4.0, gap_y_mm: float = 5.0,
                 margin_x_mm: float = 3.0, margin_y_mm: float = 5.0,
-                rotate: bool = True) -> Layout:
+                rotate: bool = True,
+                safe_margin_mm: float | None = None) -> Layout:
     """Portrait A4 only (210x297, owner 2026-12-29 — never landscape
     page). Arranged from the TOP, shortest block height first
     (most clean paper below), then fewest empty cells in the last
@@ -698,7 +699,21 @@ def plan_layout(photo_w_mm: float, photo_h_mm: float, count: int,
     rotated (48/45 mm wide, 4 across; shop 4x48 + 3x4 gap +
     2x3 margin = 210 exactly). rotate=False forces upright.
     Horizontal gap 4 mm, side margins 3 mm, vertical gap 5 mm,
-    top margin 5 mm — still comfortable to cut, not tight."""
+    top margin 5 mm — still comfortable to cut, not tight.
+
+    safe_margin_mm (P2, opt-in, default None = unchanged): the
+    printer's unprintable edge. When set, every side of the
+    photo block stays at least that far from the page edge, so
+    a printer that cannot print to 3 mm does not get its driver
+    to shrink the whole sheet (photo size would change). The
+    layout may then use fewer columns; photo mm size itself
+    never changes."""
+    if safe_margin_mm is not None:
+        safe = float(safe_margin_mm)
+        if not 0 <= safe <= 20:
+            raise ValueError("safe margin 0-20mm হতে হবে")
+        margin_x_mm = max(margin_x_mm, safe)
+        margin_y_mm = max(margin_y_mm, safe)
     page_w, page_h = A4_MM
     avail_w = page_w - 2 * margin_x_mm
     avail_h = page_h - 2 * margin_y_mm
@@ -923,11 +938,13 @@ def layout_sheet_from_cell(cell: Image.Image, photo_w: float,
                            gap_x_mm: float = 4.0, gap_y_mm: float = 5.0,
                            margin_x_mm: float = 3.0,
                            margin_y_mm: float = 5.0,
-                           rotate: bool = True) -> dict:
+                           rotate: bool = True,
+                           safe_margin_mm: float | None = None) -> dict:
     """Lay a finished single photo out on the A4 sheet + PDF/JPG.
     No crop, no enhance, no background work happens here."""
     layout = plan_layout(photo_w, photo_h, count, gap_x_mm, gap_y_mm,
-                         margin_x_mm, margin_y_mm, rotate=rotate)
+                         margin_x_mm, margin_y_mm, rotate=rotate,
+                         safe_margin_mm=safe_margin_mm)
     sheet = render_sheet(cell, layout, count)
     pdf_path = out_prefix + ".pdf"
     jpg_path = out_prefix + ".jpg"
@@ -945,6 +962,7 @@ def layout_sheet_from_cell(cell: Image.Image, photo_w: float,
         "gap_y_mm": layout.gap_y_mm,
         "margin_x_mm": layout.margin_x_mm,
         "margin_y_mm": layout.margin_y_mm,
+        "safe_margin_mm": safe_margin_mm,
         "block_top_mm": layout.margin_y_mm,
         "clean_below_mm": round(layout.page_h_mm - layout.margin_y_mm
                                 - layout.used_h_mm, 1),
@@ -964,7 +982,8 @@ def make_sheet(input_path: str, preset: str, count: int, bg: str,
                gap_x_mm: float = 4.0, gap_y_mm: float = 5.0,
                margin_x_mm: float = 3.0, margin_y_mm: float = 5.0,
                rotate: bool = True, zoom: float = 1.0,
-               offset_y: float = 0.0) -> dict:
+               offset_y: float = 0.0,
+               safe_margin_mm: float | None = None) -> dict:
     cell, meta = prepare_single_photo(
         input_path, preset, bg, custom_mm=custom_mm,
         enhance=enhance, zoom=zoom, offset_y=offset_y)
@@ -977,8 +996,144 @@ def make_sheet(input_path: str, preset: str, count: int, bg: str,
         cell, photo_w, photo_h, count, out_prefix,
         gap_x_mm=gap_x_mm, gap_y_mm=gap_y_mm,
         margin_x_mm=margin_x_mm, margin_y_mm=margin_y_mm,
-        rotate=rotate)
+        rotate=rotate, safe_margin_mm=safe_margin_mm)
     return {**meta, **result, "single_jpg": single_path}
+
+# ------------------------------------------------- ID card / JPG edges
+# UPDATE-PLAN SHOULD "ID card/JPG কিনারা". Geometry + warning data
+# only -- doc_print.py owns the actual ID/JPG A4 rendering and calls
+# these (wiring note in the handoff report). Nothing here touches
+# background removal, prices or sizes: ID card stays 100mm wide.
+
+ID_CARD_WIDTH_MM = 100.0     # owner 2026-12-29, unchanged
+A4_PRINT_MARGIN_PX = 150     # doc_print A4_MARGIN (~12.7mm)
+
+
+def normalize_bangla_digits(text: str) -> str:
+    """'১-৩,৫' -> '1-3,5' (also en/em dash -> '-'), so a page range
+    typed with Bangla numerals parses. doc_print.parse_page_range
+    should run its input through this; the customer page already
+    normalizes before sending."""
+    return (str(text or "")
+            .translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
+            .replace("–", "-").replace("—", "-"))
+
+
+def idcard_placements(sizes, page_px=(2480, 3508),
+                      margin_px=A4_PRINT_MARGIN_PX, gap_px=180,
+                      card_width_mm=ID_CARD_WIDTH_MM):
+    """Where each ID-card side goes on the A4 page.
+
+    sizes: [(w_px, h_px), ...] front (+ optional back).
+    Returns [{box:(x,y,w,h), rotate:bool, width_mm, height_mm}].
+
+    Portrait uploads (card photographed upright, h>w) used to be
+    height-capped, ending up well under 100mm wide. They are now
+    planned rotated 90 degrees (photocopy style, text sideways)
+    so the printed card is the full 100mm wide like a landscape
+    upload. Only if the pair still cannot fit the page height are
+    both scaled down together, and width_mm then reports the true
+    smaller width instead of pretending."""
+    page_w, page_h = page_px
+    card_w = mm_to_px(card_width_mm)
+    planned = []
+    for w, h in sizes:
+        rotate = h > w
+        ew, eh = (h, w) if rotate else (w, h)   # effective size
+        planned.append({"rotate": rotate,
+                        "h": round(card_w * eh / ew)})
+    avail_h = page_h - 2 * margin_px
+    total = sum(p["h"] for p in planned) + gap_px * (len(planned) - 1)
+    scale = min(1.0, avail_h / total) if total > avail_h else 1.0
+    widths = [round(card_w * scale)] * len(planned)
+    heights = [round(p["h"] * scale) for p in planned]
+    total = sum(heights) + gap_px * (len(planned) - 1)
+    y = (page_h - total) // 2            # pair centred vertically
+    out = []
+    for p, w_px, h_px in zip(planned, widths, heights):
+        out.append({
+            "box": ((page_w - w_px) // 2, y, w_px, h_px),
+            "rotate": p["rotate"],
+            "width_mm": round(w_px / DPI * MM_PER_INCH, 1),
+            "height_mm": round(h_px / DPI * MM_PER_INCH, 1),
+        })
+        y += h_px + gap_px
+    return out
+
+
+def draw_cut_guides(canvas, boxes, colour=(150, 150, 150),
+                    offset_px=6, dash_px=18, width_px=2):
+    """Dashed cut guide just OUTSIDE each placed card/photo box, so
+    a white card on white paper can be cut straight. Drawn outside
+    the box: the card image itself is never overdrawn."""
+    draw = ImageDraw.Draw(canvas)
+    for x, y, w, h in boxes:
+        x0, y0 = x - offset_px, y - offset_px
+        x1, y1 = x + w + offset_px, y + h + offset_px
+        for sx, sy, ex, ey in ((x0, y0, x1, y0), (x0, y1, x1, y1),
+                               (x0, y0, x0, y1), (x1, y0, x1, y1)):
+            length = max(abs(ex - sx), abs(ey - sy))
+            steps = max(1, length // dash_px)
+            for i in range(steps + 1):
+                if i % 2:
+                    continue
+                t0, t1 = i / (steps + 1), (i + 1) / (steps + 1)
+                draw.line([sx + (ex - sx) * t0, sy + (ey - sy) * t0,
+                           sx + (ex - sx) * t1, sy + (ey - sy) * t1],
+                          fill=colour, width=width_px)
+    return canvas
+
+
+def image_print_warning(img_w_px, img_h_px, print_w_mm, print_h_mm):
+    """Effective DPI of an image printed at print_w x print_h mm.
+    level: 'ok' >=150dpi, 'low' 100-149 (a bit soft), 'very_low'
+    <100 (visibly blurry). message_bn is customer-facing, empty
+    when ok. Warning only -- printing is never blocked."""
+    if not img_w_px or not img_h_px:
+        return {"dpi": 0, "level": "very_low",
+                "message_bn": "ছবিটা পড়া যাচ্ছে না।"}
+    dpi = min(img_w_px / (print_w_mm / MM_PER_INCH),
+              img_h_px / (print_h_mm / MM_PER_INCH))
+    dpi = round(dpi)
+    if dpi >= 150:
+        level, msg = "ok", ""
+    elif dpi >= 100:
+        level = "low"
+        msg = ("ছবিটা একটু ছোট — বড় করে ছাপলে সামান্য ঝাপসা "
+               "হতে পারে। বড় ছবি থাকলে সেটা দিন।")
+    else:
+        level = "very_low"
+        msg = ("ছবিটা অনেক ছোট — এই মাপে ছাপলে ঝাপসা হবে। "
+               "বড়/পরিষ্কার ছবি থাকলে সেটা দিন, "
+               "নাহলে এভাবেই ছাপা যাবে।")
+    return {"dpi": dpi, "level": level, "message_bn": msg}
+
+
+def jpg_a4_print_warning(img_w_px, img_h_px,
+                         page_px=(2480, 3508),
+                         margin_px=A4_PRINT_MARGIN_PX):
+    """Warning data for a JPG/PNG printed fit-to-A4 (doc_print
+    image_to_a4_pdf geometry: aspect kept inside the margins)."""
+    if not img_w_px or not img_h_px:
+        return image_print_warning(0, 0, 1, 1)
+    box_w = page_px[0] - 2 * margin_px
+    box_h = page_px[1] - 2 * margin_px
+    scale = min(box_w / img_w_px, box_h / img_h_px)
+    print_w_mm = img_w_px * scale / DPI * MM_PER_INCH
+    print_h_mm = img_h_px * scale / DPI * MM_PER_INCH
+    return image_print_warning(img_w_px, img_h_px,
+                               print_w_mm, print_h_mm)
+
+
+def idcard_print_warning(img_w_px, img_h_px):
+    """Warning data for one ID-card side printed 100mm wide
+    (portrait sides rotate, so effective size swaps)."""
+    if not img_w_px or not img_h_px:
+        return image_print_warning(0, 0, 1, 1)
+    ew, eh = ((img_h_px, img_w_px) if img_h_px > img_w_px
+              else (img_w_px, img_h_px))
+    h_mm = ID_CARD_WIDTH_MM * eh / ew
+    return image_print_warning(ew, eh, ID_CARD_WIDTH_MM, h_mm)
 
 
 def main(argv=None):

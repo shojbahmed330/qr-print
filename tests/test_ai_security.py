@@ -177,10 +177,12 @@ def main():
         assert q["summary"]["ai_money_done_today_taka"] == 2
         assert q["summary"]["ai_orders_done_today"] == 1
 
-        # same photo/background again: cache, done, no new call
+        # same photo/background again: cache still needs Approve (S5), no new call
         st, d = req("POST", "/api/ai-request", payload)
-        assert d["status"] == "done" and d["cached"], d
+        assert d["status"] == "pending", d  # S5: cache never bypasses Approve
         assert CALLS["ai"] == 1
+        st, d = req("POST", f"/api/shop/ai-request/{d['request_id']}/approve", {}, pin="2468")
+        assert d["status"] == "done" and CALLS["ai"] == 1, d
 
         # background change: old approval must not reuse
         white = {**payload, "background": "white"}

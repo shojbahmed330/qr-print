@@ -40,6 +40,10 @@ curl -X PUT https://qr-print-cloud.onrender.com/api/v1/shops/<shop_id>/settings 
        "doc_colour_price_taka":25,"ai_edit_price_taka":2,
        "webhook_url":"https://formpilot.example/hooks/qrprint"}'
 # -> {settings, settings_version, webhook_secret (once, if webhook set)}
+# WARNING: send webhook_url ONLY when it changes. Re-sending the
+# same URL keeps the existing secret (webhook_secret_unchanged:
+# true, no new secret returned); sending a different URL rotates
+# the secret and the old one stops working immediately.
 ```
 
 Prices take effect on the customer page immediately and sync to
@@ -49,8 +53,10 @@ the shop desktop app on its next poll. Photo quantities allowed:
 ## Orders and daily summary
 
 ```bash
-curl "https://qr-print-cloud.onrender.com/api/v1/shops/<shop_id>/orders?date=2026-12-29&limit=100" \
+curl "https://qr-print-cloud.onrender.com/api/v1/shops/<shop_id>/orders?date=2026-12-29&limit=100&offset=0" \
   -H "Authorization: Bearer $QRPRINT_API_KEY"
+# -> {orders, total, limit, offset, truncated} — page with
+# offset until truncated is false; nothing is silently cut.
 
 curl "https://qr-print-cloud.onrender.com/api/v1/shops/<shop_id>/summary" \
   -H "Authorization: Bearer $QRPRINT_API_KEY"
@@ -75,21 +81,38 @@ curl -X POST https://qr-print-cloud.onrender.com/api/v1/shops/<shop_id>/print-li
 ## Webhook (print done / cancelled / failed)
 
 POST to the shop `webhook_url`, headers
-`X-QRPrint-Event: print.done` and
-`X-QRPrint-Signature: sha256=<HMAC-SHA256(webhook_secret, raw body)>`.
+`X-QRPrint-Event: print.done`,
+`X-QRPrint-Event-Id: evt_...`,
+`X-QRPrint-Timestamp: <unix seconds>` and
+`X-QRPrint-Signature: sha256=<HMAC-SHA256(key, raw body)>`
+where **key = SHA256(webhook_secret) as a hex string** — NOT
+the raw secret. (Only the hash is stored server-side.)
 Verify before trusting:
 
 ```python
 import hashlib, hmac
-expected = "sha256=" + hmac.new(secret.encode(), raw_body,
+key = hashlib.sha256(secret.encode()).hexdigest()
+expected = "sha256=" + hmac.new(key.encode(), raw_body,
                                 hashlib.sha256).hexdigest()
-assert hmac.compare_digest(expected, request.headers["X-QRPrint-Signature"])
+assert hmac.compare_digest(
+    expected, request.headers["X-QRPrint-Signature"])
 ```
 
-Body: `{event, shop_id, order:{order_id, kind, status, count,
-pages, copies, ai_used, price_taka, created_at, updated_at},
-sent_at}`. Delivery retries 3 times; treat `order_id` as the
-idempotency key.
+Test vector (verify your receiver against this first):
+
+- webhook_secret: `whsec_test_vector_secret`
+- raw body: `{"event":"print.done","event_id":"evt_test","shop_id":"shop-test","order":{"order_id":"ord-test","status":"done","price_taka":47},"timestamp":1767225600,"sent_at":"2026-01-01T06:00:00+06:00"}`
+- X-QRPrint-Signature: `sha256=cf271e555bf034d8c65f2a791eeb1341b120286753a9569c6b13e4cdd7845766`
+
+Body: `{event, event_id, shop_id, order:{order_id, kind,
+status, count, pages, copies, ai_used, price_taka, created_at,
+updated_at}, timestamp, sent_at}`. `event_id` and
+`timestamp` are inside the signed body. Delivery is through a
+durable outbox (survives relay restart), retries with backoff
+up to 8 attempts, never follows redirects. Treat `event_id`
+as the idempotency key and reject timestamps far from your
+clock (replay guard). Exactly one event per order terminal
+transition (done/failed/cancelled).
 
 ## Limits (honest)
 
@@ -99,3 +122,12 @@ idempotency key.
   survives. Before real multi-shop launch, move this store to a
   durable database (or keep accounting in FormPilot via webhooks).
 - Rate limit: 300 API calls / 10 min / IP.
+- Set `PUBLIC_BASE_URL=https://qr-print-cloud.onrender.com`
+  on the relay so customer/print links never trust the
+  client-sent Host header.
+- Customer print calls accept an `idempotency_key` (one per
+  print intent; reuse it on retry, use a fresh key for a
+  deliberate second print). Every print response carries
+  `order_id`, true `status`, `price_taka` and `message`;
+  poll `GET /s/<shop_id>/api/order/<order_id>` for the real
+  printing status (queued -> printing -> done/failed).

@@ -51,13 +51,19 @@ source package দেওয়া হয়েছে, নিজের Windows PC
    https://aka.ms/vs/17/release/vc_redist.x64.exe
    (এটা না থাকলে app চালুতে onnxruntime DLL error আসবে।)
 3. Package-এর zip **Extract** করুন (zip-এর ভেতর থেকে চালাবেন না)।
-4. **`build_windows.bat`-এ double-click করুন।** নিজে নিজে
-   দরকারি সব বসিয়ে `dist\PhotoPrintQR\PhotoPrintQR.exe` বানাবে।
-5. `dist\PhotoPrintQR` folder-টা দোকানের computer-এ copy করুন,
-   `.exe`-এর Desktop shortcut বানান।
-6. একই folder-এ **SumatraPDF.exe** রাখুন (free,
-   sumatrapdfreader.org) — ঠিক মাপে print-এর জন্য লাগবে।
-7. `.exe` double-click → প্রথমবার setup wizard আসবে:
+4. **SumatraPDF.exe** নামিয়ে (free, sumatrapdfreader.org)
+   `build_windows.bat`-এর পাশে রাখুন — ঠিক মাপে print-এর জন্য
+   লাগবে, এটা ছাড়া build বন্ধ হয়ে যাবে (ভাঙা exe বানাবে না)।
+5. **`build_windows.bat`-এ double-click করুন।** নিজে নিজে
+   দরকারি সব বসিয়ে `dist\PhotoPrintQR\PhotoPrintQR.exe` বানাবে,
+   শেষে তৈরি exe-টাই `--headless-check` দিয়ে পরীক্ষা করে
+   দেখাবে। Inno Setup থাকলে installer-ও তৈরি হবে
+   (`Output\FormPilotAI-Setup-<version>.exe`)।
+6. Installer চালান, অথবা `dist\PhotoPrintQR` folder-টা দোকানের
+   computer-এ copy করে `.exe`-এর Desktop shortcut বানান।
+   Installer WebView2/VC++ না থাকলে আগেই বলে দেবে।
+7. `.exe` double-click → প্রথমবার setup wizard আসবে (৪ ধাপ:
+   দোকান+PIN → printer → AI/cloud → QR পোস্টার):
    দোকানের নাম → PIN → AI key paste (OpenAI key থাকলে সেটাই;
    key শুধু এই computer-এই save হবে, কোথাও পাঠানো হবে না) →
    printer বাছাই → cloud তথ্য (নিচের ধাপ) → QR পোস্টার print।
@@ -157,3 +163,53 @@ preview দেখে print চাপতে হয়।
 Operator-এর dashboard একটাই: ছবি + ডকুমেন্ট order, AI অনুমোদন,
 queue, আজকের মোট হিসাব (ছবি/ডকুমেন্ট/AI আলাদা করে), Settings —
 সব এক app-এ।
+
+## 2026-12-31 update নোট
+- Settings খুলতে দোকানের PIN লাগবে (১০ মিনিট unlock থাকে;
+  মেয়াদ শেষ হলে খোলা Settings window নিজে বন্ধ হয়ে যাবে)।
+  নতুন PIN বসাতে দুইবার লিখতে হবে। PIN মুছলে সতর্কতা আসবে —
+  মুছলে Settings ও AI অনুমোদন যে কেউ খুলতে পারবে।
+- Settings-এ "AI বন্ধ" বেছে নিলে AI সঙ্গে সঙ্গে বন্ধ হবে
+  (restart লাগবে না)। Active provider-এর key-ও তখন মোছা যাবে।
+- Setup/Settings-এ পরীক্ষার বাটন: **ক্লাউড সংযোগ পরীক্ষা**
+  (দোকানের নাম দেখাবে), **AI key পরীক্ষা** (খরচ হয় না),
+  **পরীক্ষামূলক print** (৩৮×৪৮ মিমি বাক্স — ছাপার পর scale
+  দিয়ে মেপে দেখুন, মাপ না মিললে printer scale 100% করুন)।
+- প্যানেলের ওপরে লাল সতর্কতা এলে পড়ুন: test (mock) print
+  চালু থাকলে কাগজে print হবে না। Preflight সমস্যা (Sumatra/
+  Word/printer/VC++)-ও প্যানেলেই বাংলায় দেখাবে।
+- **LAN সতর্কতা:** Settings-এর "দোকানের WiFi (LAN)" চালু
+  থাকলে একই WiFi-র সবাই ক্রেতার page খুলতে পারে, আর operator
+  PIN LAN-এ খোলা (plain HTTP) যায়। Cloud ব্যবহার করলে LAN
+  বন্ধ রাখুন (বদলালে app আবার চালু করতে হবে)।
+- Printer Settings থেকেই একমাত্র সত্য — printer মুছে Save
+  করলে print বন্ধ হবে, পুরনো printer ফিরে আসবে না।
+- দাম পুরো টাকায় বসাতে হবে; সব ছবির দাম 0 করা যাবে না।
+  Port বদলালে app আবার চালু + নতুন পোস্টার ছাপতে হবে।
+- Save মাঝপথে fail হলে আগের setting ফিরিয়ে দেওয়া হয়,
+  বাংলায় জানানো হয় কী save হয়েছে (কিছুই না)।
+- Printer না থাকলেও setup শেষ করা যায়; পরে Settings থেকে printer বাছুন।
+- Cloud URL/shop/token বদলে Save করলে sync নিজে restart হয়।
+- Print সমস্যা হলে app folder-এ print_agent.log দেখুন।
+- **Upgrade:** নতুন Setup পুরনোটার ওপর চালালে setting/PIN/key
+  থেকে যাবে (data `%APPDATA%\PhotoPrintQR`-এ)। Uninstall-এর
+  সময় data মুছবেন কিনা জিজ্ঞেস করবে — সাধারণত "No" চাপুন।
+  সংস্করণ প্যানেল/Settings-এ দেখা যায়।
+
+## PIN ভুলে গেলে (উদ্ধার)
+PIN কোথাও লিখে রাখুন — ভুলে গেলে Settings খোলা যাবে না।
+শেষ উপায়: app পুরোপুরি বন্ধ করুন (tray থেকে "বন্ধ করুন"),
+তারপর `%APPDATA%\PhotoPrintQR\secrets.json` ফাইলটার নাম
+বদলে `secrets-old.json` করে app আবার খুলুন। Setup wizard
+ফিরে আসবে, নতুন PIN বসান। **সতর্কতা:** এতে AI key আর cloud
+pairing token-ও মুছে যাবে — সেগুলো আবার বসাতে হবে। দাম আর
+দোকানের নাম থাকবে।
+
+## হাতে লেখা / বলে লিখুন (operator টুল)
+
+- শুধু operator-এর জন্য: প্যানেলের উপরে “হাতে লেখা / বলে লিখুন” বাটন, দোকানের PIN ছাড়া খুলবে না। ক্রেতার QR পেজে এই অপশন নেই।
+- হাতে লেখা: কাজের নাম দিয়ে পাতার ছবি যোগ করুন (একবারে ৫০ পাতা), ঝাপসা/অন্ধকার সতর্কতা দেখে ঠিক করুন, খরচের হিসাব দেখে “খরচ নিশ্চিত করে শুরু করুন” চাপলেই OpenRouter Vision LLM চলবে (OCR ব্যবহার হয় না)। শেষে বাঁয়ে মূল ছবি, ডানে লেখা মিলিয়ে ঠিক করুন; হলুদ চিহ্ন থাকলে print-এর আগে ঠিক করুন। তারপর Word/PDF বানান।
+- বলে লিখুন: microphone-এ বাংলায় বলুন, অংশে অংশে record করুন, খরচ নিশ্চিত করে লেখা বানান, edit করে Word/PDF বানান।
+- OpenRouter key Settings-এ বসানো থাকতে হবে; default model `google/gemini-2.5-flash` (Flash-Lite-এর চেয়ে ভালো), আনুমানিক খরচ পাতায় ৳৩.০০ পর্যন্ত ধরে দেখানো হয়, আসল খরচ Sprint 0 পরীক্ষায় মাপা হবে; খরচ operator-এর নিজের হিসাব, ক্রেতার দাম দোকান ঠিক করবে।
+- **Model বদলানো:** হাতে লেখা / বলে লিখুন টুলের উপরে “AI model বাছুন” অংশে dropdown থেকে model বাছুন — হাতে লেখায় Gemini 2.5 Flash (default), Qwen3 VL 235B, Gemini 3 Flash, DeepSeek V4 Flash Vision, অথবা “নিজের model” বেছে OpenRouter-এর model id নিজে লিখুন। Voice-এর জন্যও আলাদা dropdown আছে (Gemini 2.5 Flash / Gemini 3 Flash / নিজের model)। “Model সেভ করুন” চাপলে বাছাই settings-এ save থাকে (Settings পেজ থেকেও বদলানো যায়)। খরচ দেখার পর্দায় বাছাই করা model-এর নাম আর সেই model ধরেই আনুমানিক খরচ দেখাবে। Model বদলালে আগের খরচের নিশ্চিতকরণ আর চলবে না — খরচ আবার দেখে নিশ্চিত করতে হবে।
+- **ছবি এডিটের model:** Settings → “AI এডিট” অংশে “ছবি এডিটের model (OpenRouter)” dropdown থেকে বাছুন — GPT Image 2 (default), Gemini 3.1 Flash Image, Gemini 3.1 Flash Lite Image, Gemini 3 Pro Image, Qwen Image 2.1 Turbo, Recraft V4.1, FLUX.2 Klein 4B, অথবা “নিজের model” বেছে model id নিজে লিখুন। Save করলে বাছাই save থাকে। ক্রেতা AI এডিট চাইলে অনুমোদনের অনুরোধের কার্ডেই লেখা থাকবে কোন model দিয়ে ছবি এডিট হবে — টাকা নিয়ে অনুমোদন দেওয়ার আগে দেখে নিন।

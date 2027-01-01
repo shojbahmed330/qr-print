@@ -7,6 +7,20 @@ services:
     buildCommand: pip install -r requirements-cloud.txt
     startCommand: python3 cloud_relay.py
     healthCheckPath: /health
+    # MUST5 persistent storage: on the free plan the disk is
+    # ephemeral and API-created shops vanish on restart.
+    # Paid plan: uncomment the disk below AND set
+    # DATA_DIR=/var/data — then shops/keys/settings/ledger
+    # survive restarts. Supabase/Postgres option: DATABASE_URL
+    # is recognised/reported in /health but no Postgres driver
+    # is bundled, so it alone does not move storage (see
+    # api_v1.py docstring); persistent disk is the zero-code
+    # path. Until then FormPilot can auto re-provision the
+    # same shop_id via POST /api/v1/shops (admin token).
+    # disk:
+    #   name: qr-print-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
     envVars:
       - key: CLOUD_ADMIN_TOKEN
         sync: false
@@ -16,5 +30,21 @@ services:
         sync: false
       - key: CLOUD_SHOP_NAME
         sync: false
-      - key: OPENAI_API_KEY
+      # Set to the persistent disk mount (e.g. /var/data)
+      # when a disk is attached; unset = ephemeral.
+      - key: DATA_DIR
         sync: false
+      # Render edge is the one trusted proxy hop for
+      # X-Forwarded-For (rate-limit / quota IP).
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
+      - key: CLOUD_PREVIEW_CONCURRENCY
+        value: "2"
+      - key: PRINT_QUOTA_PER_IP
+        value: "10"
+      - key: PRINT_QUOTA_PER_SHOP
+        value: "60"
+      # NOTE: no OPENAI_API_KEY here by design — the AI key
+      # stays only on the shop PC (operator-approved AI).
+      # If it was ever set in the Render dashboard, delete it
+      # there too and rotate the key.

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ছবি প্রিন্ট</title>
+<link rel="icon" href="/static/logo.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -79,8 +80,36 @@
   #sheet{width:100%;max-width:100%;height:auto;display:none;border:1px solid var(--line);
     border-radius:12px;margin-top:14px;box-shadow:var(--shadow)}
   #msg,#docMsg,#idMsg{margin-top:12px;font-size:16px;text-align:center;min-height:1.2em}
-  #msg.err,#docMsg,#idMsg{color:var(--red)}
-  #msg.ok{color:var(--green-d);font-weight:700}
+  #msg.err,#docMsg.err,#idMsg.err{color:var(--red)}
+  #msg.ok,#docMsg.ok,#idMsg.ok{color:var(--green-d);font-weight:700}
+  .pickGrid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+  .pickGrid label.pick{margin-bottom:0}
+  .flowBtn.selected{outline:3px solid var(--gold);outline-offset:2px;
+    box-shadow:0 0 0 2px var(--green-d)}
+  .flowBtn.selected::after{content:"বাছা হয়েছে";display:block;
+    font-size:13px;font-weight:700;margin-top:4px}
+  #stickyBar{position:fixed;left:0;right:0;bottom:0;z-index:50;
+    display:none;align-items:center;gap:12px;padding:10px 14px
+    calc(10px + env(safe-area-inset-bottom));
+    background:var(--card);border-top:1.5px solid var(--line);
+    box-shadow:0 -4px 16px rgba(22,60,35,.12)}
+  #stickyTotal{font-size:17px;font-weight:700;color:var(--green-d);
+    flex:1 1 auto}
+  #stickyPrint{width:auto;flex:0 0 auto;padding:14px 22px;
+    background:var(--green);color:#fff}
+  body{padding-bottom:84px}
+  :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+  .qty input{position:absolute;opacity:0;width:1px;height:1px}
+  .qty label{position:relative}
+  .qty label:focus-within{outline:3px solid var(--gold);
+    outline-offset:2px}
+  #langToggle{min-height:44px}
+  .fileBtn{width:100%;background:#fff;color:var(--green-d);
+    border:2px dashed #86b894;padding:18px 14px;font-size:16px}
+  .fileName{display:block;margin-top:8px;font-size:14px;
+    color:var(--muted);font-weight:500;word-break:break-all}
+  header img.logo{width:54px;height:54px;object-fit:contain;
+    background:#eef4ff;border-radius:14px;padding:5px;margin-bottom:8px}
   .note{margin:0 0 10px;font-size:15px;color:#43534a}
   .note2{margin:0;font-size:14px;color:var(--muted)}
   #aiPriceNote{color:var(--green-d)}
@@ -95,15 +124,38 @@
     border-radius:12px;font-weight:700;font-size:18px;text-align:center;color:#7a5200;display:none}
   #docPrice:not(:empty),#idPrice:not(:empty){display:block}
   @media(max-width:380px){.qty{grid-template-columns:repeat(2,1fr)}header h1{font-size:24px}}
+  #langToggle{width:auto;position:absolute;top:14px;right:14px;padding:7px 14px;
+    font-size:14px;border-radius:999px;background:rgba(255,255,255,.16);
+    color:#fff;border:1.5px solid rgba(255,255,255,.55)}
+  header{position:relative}
+  .skeleton{display:none;border-radius:12px;margin:14px auto 0;max-width:340px;
+    aspect-ratio:210/297;border:1px solid var(--line);
+    background:linear-gradient(100deg,#e8ede8 40%,#f7faf7 50%,#e8ede8 60%);
+    background-size:200% 100%;animation:skel 1.2s infinite linear}
+  .skeleton.wide{aspect-ratio:38/48;max-width:300px}
+  @keyframes skel{from{background-position:180% 0}to{background-position:-20% 0}}
+  @media(prefers-reduced-motion:reduce){.skeleton{animation:none}}
+  .warnBox{display:none;margin:12px 0;padding:12px 14px;background:#fef3c7;
+    border:1px solid #f59e0b;border-radius:12px;font-size:15px;color:#92400e}
+  .retryBtn{display:none;margin-top:10px;background:#fff;color:var(--green-d);
+    border:2px solid var(--green)}
+  .orderStatus{display:none;margin-top:12px;padding:14px;background:var(--soft);
+    border:1px solid #cfe3d6;border-radius:12px;font-size:16px;text-align:center}
+  .orderStatus b{color:var(--green-d)}
+  .orderStatus .steps{display:flex;justify-content:space-between;margin-top:10px;
+    font-size:13px;color:var(--muted)}
+  .orderStatus .steps span.on{color:var(--green-d);font-weight:700}
 </style>
 </head>
 <body>
 <header>
+  <button id="langToggle" type="button">English</button>
+  <img class="logo" src="/static/logo.svg" alt="">
   <h1 id="shopTitle">ছবি প্রিন্ট করুন</h1>
   <p>ছবি দিন, মাপ আর সংখ্যা বাছুন, প্রিন্ট চাপুন</p>
 </header>
 <main>
-  <div id="offlineNote" style="display:none;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:12px;padding:12px 14px;margin:0 0 14px;font-weight:600">দোকানের কম্পিউটার এখন বন্ধ আছে। মাপ, ব্যাকগ্রাউন্ড আর দাম দেখতে পারবেন, কিন্তু প্রিন্ট করতে দোকানে কম্পিউটার চালু করতে বলুন।</div>
+  <div id="offlineNote" style="display:none;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:12px;padding:12px 14px;margin:0 0 14px;font-weight:600">দোকানের কম্পিউটার এখন বন্ধ আছে। মাপ, পেছনের রঙ আর দাম দেখতে পারবেন, কিন্তু প্রিন্ট করতে দোকানে কম্পিউটার চালু করতে বলুন।</div>
   <section class="step" id="chooseFlow">
     <h2>কী প্রিন্ট করবেন?</h2>
     <div class="flowGrid">
@@ -120,9 +172,10 @@
       <button type="button" id="cameraBtn" class="photoBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><br>ক্যামেরা দিয়ে ছবি তুলুন</button>
       <button type="button" id="galleryBtn" class="photoBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-4 4 3 3-2 6 4"/></svg><br>গ্যালারি থেকে ছবি বাছুন</button>
     </div>
-    <input type="file" id="photoCamera" class="hiddenFile" accept="image/*" capture="environment">
-    <input type="file" id="photo" class="hiddenFile" accept="image/*">
+    <input type="file" id="photoCamera" class="hiddenFile" accept="image/*,.heic,.heif" capture="environment">
+    <input type="file" id="photo" class="hiddenFile" accept="image/*,.heic,.heif">
     <div id="cropFrame"><img id="chosen" alt="আপনার ছবি"></div>
+    <div id="sliderBox" style="display:none">
     <div class="sliderRow">
       <label for="zoom">ছবি ছোট বড় করুন <span id="zoomVal"></span></label>
       <input type="range" id="zoom" min="70" max="180" step="1" value="100">
@@ -133,18 +186,20 @@
       <input type="range" id="offsetY" min="-50" max="50" step="1" value="0">
       <div class="sliderEnds"><span>ওপরে</span><span>নিচে</span></div>
     </div>
+    </div>
   </section>
 
   <section class="step photoFlow">
-    <h2><span class="num">২</span>ব্যাকগ্রাউন্ড বাছুন</h2>
-    <div id="backgrounds"></div>
-    <div id="bgStatus" style="margin-top:10px;font-size:16px;font-weight:600;color:var(--green-d);min-height:1.2em"></div>
-    <img id="bgPreview" alt="ব্যাকগ্রাউন্ড বদলানো ছবি" style="display:none;width:100%;max-width:320px;height:auto;margin:12px auto 0;border:1px solid var(--line);border-radius:12px">
+    <h2><span class="num">২</span>পেছনের রঙ বাছুন</h2>
+    <div id="backgrounds" class="pickGrid"></div>
+    <div id="bgStatus" role="status" aria-live="polite" style="margin-top:10px;font-size:16px;font-weight:600;color:var(--green-d);min-height:1.2em"></div>
+    <div id="bgSkeleton" class="skeleton wide" aria-hidden="true"></div>
+    <img id="bgPreview" alt="পেছনের রঙ বদলানো ছবি" style="display:none;width:100%;max-width:320px;height:auto;margin:12px auto 0;border:1px solid var(--line);border-radius:12px">
   </section>
 
   <section class="step photoFlow">
     <h2><span class="num">৩</span>ছবির মাপ বাছুন</h2>
-    <div id="presets"></div>
+    <div id="presets" class="pickGrid"></div>
   </section>
 
   <section class="step photoFlow">
@@ -153,58 +208,73 @@
   </section>
 
   <section class="step photoFlow" id="aiStep" style="display:none">
-    <h2><span class="num">৫</span>ভালো এডিট (ঐচ্ছিক)</h2>
+    <h2><span class="num">৫</span>AI এডিট (ঐচ্ছিক)</h2>
     <label class="pick"><input type="checkbox" id="aiEdit">
-      ছবি ঘোলাটে বা দাগ থাকলে ভালো এডিট করুন
+      ছবি ঘোলাটে বা দাগ থাকলে AI এডিট করুন
       <b id="aiPriceNote"></b></label>
     <p class="note">
-      ভালো এডিট বাছলে দোকানের কম্পিউটারে অনুরোধ যাবে।
+      AI এডিট বাছলে দোকানের কম্পিউটারে অনুরোধ যাবে।
       দোকানে টাকা দিয়ে অনুমোদন নিন — অনুমোদন হলেই
       একবার AI এডিট হবে, তারপর এখানেই ছবি তৈরি হয়ে আসবে।
       কোনো কোড বসাতে হবে না।</p>
-    <p class="note2">আগে বাছাই করা ব্যাকগ্রাউন্ড বসবে, তারপর AI বাকি দাগ পরিষ্কার করবে। মুখ বদলাবে না, শুধু ঘোলাটে ভাব,
+    <p class="note2">আগে বাছাই করা পেছনের রঙ বসবে, তারপর AI বাকি দাগ পরিষ্কার করবে। মুখ বদলাবে না, শুধু ঘোলাটে ভাব,
       দাগ আর রঙ ঠিক হবে। প্রিভিউ দেখে ঠিক থাকলে প্রিন্ট চাপুন।</p>
   </section>
 
   <section class="step photoFlow">
     <h2><span class="num">৬</span>দেখে নিন, তারপর প্রিন্ট</h2>
     <button id="previewBtn">ছবি তৈরি করে দেখান</button>
+    <div id="sheetSkeleton" class="skeleton" aria-hidden="true"></div>
     <img id="sheet" alt="তৈরি ছবির পেজ">
     <button id="printBtn">প্রিন্ট করুন</button>
-    <div id="msg"></div>
+    <div id="msg" role="status" aria-live="polite"></div>
+    <button id="retryBtn" class="retryBtn" type="button">আবার চেষ্টা করুন</button>
+    <div id="orderStatus" class="orderStatus" role="status" aria-live="polite" tabindex="-1"></div>
   </section>
 
   <section class="step docFlow" style="display:none">
     <h2><span class="num">১</span><span id="docTitle">ডকুমেন্ট প্রিন্ট</span></h2>
     <p class="note" id="docNote">ফাইল দিন। পৃষ্ঠা গুনে দাম দেখাবে, তারপর প্রিন্ট চাপুন।</p>
-    <input type="file" id="docFile" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,image/jpeg,image/png">
+    <button type="button" class="fileBtn" id="docFileBtn">ফাইল বাছুন<span class="fileName" id="docFileName">কোনো ফাইল বাছা হয়নি</span></button>
+    <input type="file" id="docFile" class="hiddenFile" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.heic,.heif,image/jpeg,image/png">
+    <div id="docSkeleton" class="skeleton" aria-hidden="true"></div>
     <img id="docPreview" alt="প্রিন্টের পেজ" style="display:none;width:100%;max-width:340px;height:auto;margin:12px auto 0;border:1px solid var(--line);border-radius:12px">
     <div id="docInfo"></div>
+    <div id="docWarn" class="warnBox"></div>
     <label class="docField">কয় কপি?<input type="number" id="docCopies" value="1" min="1" max="50"></label>
     <label class="pick"><input type="radio" name="docColour" value="bw" checked>
       সাদা-কালো</label>
     <label class="pick"><input type="radio" name="docColour" value="colour">
       রঙিন</label>
-    <label class="docField">কোন পৃষ্ঠা? (ফাঁকা = সব, যেমন 1-3,5)<input type="text" id="docRange" placeholder="সব পৃষ্ঠা"></label>
+    <label class="docField">কোন পৃষ্ঠা? (ফাঁকা = সব, যেমন ১-৩,৫)<input type="text" id="docRange" placeholder="সব পৃষ্ঠা" inputmode="text" autocomplete="off"></label>
     <div id="docPrice"></div>
     <button id="docPrintBtn">ডকুমেন্ট প্রিন্ট করুন</button>
-    <div id="docMsg"></div>
+    <div id="docMsg" role="status" aria-live="polite"></div>
+    <button id="docRetryBtn" class="retryBtn" type="button">আবার চেষ্টা করুন</button>
+    <div id="docOrderStatus" class="orderStatus" role="status" aria-live="polite" tabindex="-1"></div>
   </section>
   <section class="step idFlow" style="display:none">
     <h2><span class="num">১</span>আইডি কার্ড প্রিন্ট</h2>
     <p class="note">কার্ডের সামনের ছবি দিন, পেছনের ছবি থাকলে সেটাও দিন। দুই পাশ এক A4 পেজের মাঝখানে বড় করে বসবে।</p>
-    <label class="docField">সামনের ছবি<input type="file" id="idFront" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
-    <label class="docField">পেছনের ছবি (ঐচ্ছিক)<input type="file" id="idBack" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
+    <label class="docField">সামনের ছবি</label><button type="button" class="fileBtn" id="idFrontBtn">সামনের ছবি বাছুন<span class="fileName" id="idFrontName"></span></button><input type="file" id="idFront" class="hiddenFile" accept=".jpg,.jpeg,.png,.heic,.heif,image/jpeg,image/png">
+    <label class="docField">পেছনের ছবি (ঐচ্ছিক)</label><button type="button" class="fileBtn" id="idBackBtn">পেছনের ছবি বাছুন<span class="fileName" id="idBackName"></span></button><input type="file" id="idBack" class="hiddenFile" accept=".jpg,.jpeg,.png,.heic,.heif,image/jpeg,image/png">
+    <div id="idSkeleton" class="skeleton" aria-hidden="true"></div>
     <img id="idPreview" alt="আইডি কার্ডের পেজ" style="display:none;width:100%;max-width:340px;height:auto;margin:12px auto 0;border:1px solid var(--line);border-radius:12px">
     <div id="idInfo"></div>
+    <div id="idWarn" class="warnBox"></div>
     <label class="docField">কয় কপি?<input type="number" id="idCopies" value="1" min="1" max="50"></label>
     <label class="pick"><input type="radio" name="idColour" value="bw" checked> সাদা-কালো</label>
     <label class="pick"><input type="radio" name="idColour" value="colour"> রঙিন</label>
     <div id="idPrice"></div>
     <button id="idPrintBtn">আইডি কার্ড প্রিন্ট করুন</button>
-    <div id="idMsg"></div>
+    <div id="idMsg" role="status" aria-live="polite"></div>
+    <button id="idRetryBtn" class="retryBtn" type="button">আবার চেষ্টা করুন</button>
+    <div id="idOrderStatus" class="orderStatus" role="status" aria-live="polite" tabindex="-1"></div>
   </section>
 </main>
+<div id="stickyBar"><div id="stickyTotal" role="status"
+  aria-live="polite"></div>
+  <button id="stickyPrint" type="button" disabled>প্রিন্ট করুন</button></div>
 <script>
 const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
 let options = null, imageData = null, previewId = null;
@@ -214,6 +284,65 @@ let frameZoom = 100, frameOffset = 0;  // zoom/offset baked into that photo
 let appliedBackground = null;  // background baked into the frame photo
 let cropRegenTimer = null;
 let aiRequestId = null, flowChosen = null;  // shop-approval request id for this photo
+let previewGen = 0;  // C5 stale-preview generation guard
+const printKeys = {};  // C6 one idempotency_key per print intent
+function printKey(flow) {
+  if (!printKeys[flow])
+    printKeys[flow] = "pk-" + Date.now().toString(36) + "-" +
+      Math.random().toString(36).slice(2, 12);
+  return printKeys[flow];
+}
+function aiAvailable(o) {
+  if (!o) return false;
+  return o.ai_unlock_ready !== undefined
+    ? !!o.ai_unlock_ready : !!o.ai_edit_available;
+}
+function renumberSteps() {
+  // Step numbers stay consecutive whether AI step shows or not.
+  let n = 0;
+  document.querySelectorAll(".photoFlow").forEach(sec => {
+    const num = sec.querySelector(".num");
+    if (!num) return;
+    if (sec.id === "aiStep" && sec.style.display === "none") return;
+    num.textContent = bn(++n);
+  });
+}
+function renderAiStep() {
+  // C1: ONE place decides AI step visibility, called from
+  // options load, options poll and flow choice — both orders.
+  const show = flowChosen === "photo" && aiAvailable(options);
+  $("aiStep").style.display = show ? "block" : "none";
+  if (options && options.ai_edit_price_taka)
+    $("aiPriceNote").textContent =
+      "(AI এডিট +" + bn(options.ai_edit_price_taka) + " টাকা)";
+  renumberSteps();
+  updateSticky();
+}
+function updateSticky() {
+  const bar = $("stickyBar");
+  if (!flowChosen) { bar.style.display = "none"; return; }
+  bar.style.display = "flex";
+  let total = "", ready = false;
+  if (flowChosen === "photo") {
+    const q = document.querySelector('input[name=qty]:checked');
+    const price = q && options && options.prices_taka
+      ? options.prices_taka[q.value] : null;
+    const ai = $("aiEdit").checked && options
+      ? (options.ai_edit_price_taka || 0) : 0;
+    total = price != null
+      ? "মোট ৳" + bn(price + ai) +
+        (ai ? " (AI এডিটসহ)" : "") : "মোট —";
+    ready = !!previewId;
+  } else if (flowChosen === "doc") {
+    total = $("docPrice").textContent || "মোট —";
+    ready = !!docId;
+  } else if (flowChosen === "id") {
+    total = $("idPrice").textContent || "মোট —";
+    ready = !!idDocId;
+  }
+  $("stickyTotal").textContent = total;
+  $("stickyPrint").disabled = !ready;
+}
 const $ = id => document.getElementById(id);
 // Cloud page lives under /s/<shop_id>/ — API calls must stay under
 // that prefix; absolute "/api/..." 404s on the relay (owner bug
@@ -221,6 +350,101 @@ const $ = id => document.getElementById(id);
 const API_BASE = (location.pathname.match(/^\/s\/[\w-]+/) || [""])[0] + "/api";
 const apiUrl = path => API_BASE + path;
 const msg = (t, cls="") => { $("msg").textContent = t; $("msg").className = cls; };
+// Bangla numerals typed in the page-range box (১-৩,৫) must work:
+// normalize to ASCII before price maths and before sending, so the
+// server parser sees 1-3,5 either way.
+const normalizeDigits = t => String(t || "")
+  .replace(/[০-৯]/g, d => "০১২৩৪৫৬৭৮৯".indexOf(d))
+  .replace(/[–—]/g, "-");
+const isHeic = f => /\.(heic|heif)$/i.test(f.name || "") ||
+  /image\/(heic|heif)/.test(f.type || "");
+const HEIC_MSG = "এটা iPhone-এর HEIC ছবি, এই ফোনে/ব্রাউজারে খুলছে না। " +
+  "iPhone-এ Settings > Camera > Formats > Most Compatible করে আবার ছবি তুলুন, " +
+  "অথবা ছবিটার screenshot নিয়ে সেই JPG/PNG ছবিটা দিন।";
+const mbText = bytes => bn((bytes / 1048576).toFixed(1).replace(".", "।"));
+function bigFileMsg(file, maxMb) {
+  return `ফাইলটা অনেক বড় (${mbText(file.size)} MB)। সর্বোচ্চ ${bn(maxMb)} MB ` +
+    "দেওয়া যাবে। ছোট করে (compress করে) আবার দিন, বা দোকানে বলুন।";
+}
+const showSkel = (id, on) => { $(id).style.display = on ? "block" : "none"; };
+// Retry: remember the last failed action per flow, offer one tap.
+const retryActions = {};
+function offerRetry(btnId, fn) {
+  retryActions[btnId] = fn;
+  $(btnId).style.display = fn ? "block" : "none";
+}
+["retryBtn", "docRetryBtn", "idRetryBtn"].forEach(id =>
+  $(id).addEventListener("click", () => {
+    const fn = retryActions[id];
+    offerRetry(id, null);
+    if (fn) fn();
+  }));
+// Order status (received -> printing -> done). There is no
+// customer status endpoint yet, so this polls the agreed future
+// GET {api}/order/<order_id> -> {"status":"queued|printing|done|failed"}
+// and stops quietly on 404/401, keeping the honest "received"
+// state. It must NEVER poll /api/queue: that is the shop-PIN
+// operator endpoint and failed PINs there can lock the operator.
+const ORDER_STEPS = [["queued", "দোকানে পৌঁছেছে"],
+                     ["printing", "ছাপা হচ্ছে"],
+                     ["done", "হয়ে গেছে"]];
+function renderOrderStatus(el, status, extra) {
+  const idx = ORDER_STEPS.findIndex(([k]) => k === status);
+  el.style.display = "block";
+  el.innerHTML = (status === "failed" || status === "cancelled"
+      ? "<b>প্রিন্টে সমস্যা হয়েছে।</b> দোকানে বলুন, আবার ছাপা হবে।"
+      : `<b>${ORDER_STEPS[Math.max(0, idx)][1]}</b>`) +
+    (extra ? `<br>${extra}` : "") +
+    `<div class="steps">${ORDER_STEPS.map(([k, label], i) =>
+      `<span class="${i <= idx ? "on" : ""}">${i < idx || status === "done" ? "✓ " : ""}${label}</span>`).join("")}</div>`;
+}
+function startOrderStatus(elId, orderId, extra) {
+  const el = $(elId);
+  renderOrderStatus(el, "queued", extra);
+  try {  // C3 resume after reload
+    localStorage.setItem("lastOrder", JSON.stringify(
+      {elId, orderId, extra, ts: Date.now()}));
+  } catch (e) {}
+  if (!orderId) return;
+  let tries = 0;
+  const poll = async () => {
+    if (++tries > 150) return;  // ~10 minutes, then leave as-is
+    try {
+      const r = await fetch(apiUrl("/order/" + orderId));
+      if (r.status === 404 || r.status === 401 || r.status === 403)
+        return;  // endpoint not live yet: keep "received"
+      if (!r.ok) throw 0;
+      const d = await r.json();
+      if (d.status) renderOrderStatus(el, d.status, extra);
+      if (["done", "failed", "cancelled"].includes(d.status)) {
+        try { localStorage.removeItem("lastOrder"); } catch (e) {}
+        return;
+      }
+    } catch (e) { /* network blip: keep polling a while */ }
+    setTimeout(poll, 4000);
+  };
+  setTimeout(poll, 4000);
+}
+// Small-image warning (mirrors sheet_engine thresholds: <150dpi
+// soft, <100dpi blurry). Warning only, printing never blocked.
+function lowResWarning(w, h, printWMm, printHMm) {
+  if (!w || !h) return "";
+  const dpi = Math.min(w / (printWMm / 25.4), h / (printHMm / 25.4));
+  if (dpi >= 150) return "";
+  return dpi >= 100
+    ? "ছবিটা একটু ছোট — বড় করে ছাপলে সামান্য ঝাপসা হতে পারে। বড় ছবি থাকলে সেটা দিন।"
+    : "ছবিটা অনেক ছোট — এই মাপে ছাপলে ঝাপসা হবে। বড়/পরিষ্কার ছবি থাকলে সেটা দিন, নাহলে এভাবেই ছাপা যাবে।";
+}
+async function imageDims(file) {
+  try {
+    if (window.createImageBitmap) {
+      const bmp = await createImageBitmap(file,
+        {imageOrientation: "from-image"});
+      return [bmp.width, bmp.height];
+    }
+  } catch (e) {}
+  return [0, 0];
+}
 
 function radioGroup(el, items, name, checkedId) {
   el.innerHTML = items.map(i =>
@@ -256,22 +480,40 @@ const DEFAULT_OPTIONS = {
   ai_edit_available: true, ai_edit_price_taka: 2,
   default_preset: "passport_shop", default_background: "white"};
 function renderOptions(o) {
+  // C13: a slow options load/poll must never wipe choices the
+  // customer already made.
+  const cur = name => {
+    const el = document.querySelector(
+      `input[name=${name}]:checked`);
+    return el ? el.value : null;
+  };
+  const keepPreset = cur("preset"), keepBg = cur("background");
   options = o;
-  radioGroup($("presets"), o.presets, "preset", o.default_preset);
-  radioGroup($("backgrounds"), o.backgrounds, "background", o.default_background);
-  quantitiesFor(o.default_preset);
+  radioGroup($("presets"), o.presets, "preset",
+    o.presets.some(x => x.id === keepPreset)
+      ? keepPreset : o.default_preset);
+  radioGroup($("backgrounds"), o.backgrounds, "background",
+    o.backgrounds.some(x => x.id === keepBg)
+      ? keepBg : o.default_background);
+  quantitiesFor(cur("preset") || o.default_preset);
+  if (o.doc_bw_price_taka)
+    docRates = {bw: o.doc_bw_price_taka,
+                colour: o.doc_colour_price_taka};
+  renderAiStep();
 }
 renderOptions(DEFAULT_OPTIONS);
-fetch(apiUrl("/options")).then(r => { if (!r.ok) throw 0; return r.json(); }).then(o => {
-  renderOptions(o);
-  if (o.ai_edit_available && flowChosen === "photo")
-    $("aiStep").style.display = "block";
-  if (o.ai_edit_price_taka)
-    $("aiPriceNote").textContent =
-      "(মাত্র +" + bn(o.ai_edit_price_taka) + " টাকা)";
-  if (o.shop_name) $("shopTitle").textContent = o.shop_name;
-  $("offlineNote").style.display = o.shop_online === false ? "block" : "none";
-}).catch(() => {});  // defaults already shown; refresh is best-effort
+function fetchOptions() {
+  fetch(apiUrl("/options"))
+    .then(r => { if (!r.ok) throw 0; return r.json(); })
+    .then(o => {
+      renderOptions(o);
+      if (o.shop_name) $("shopTitle").textContent = o.shop_name;
+      $("offlineNote").style.display =
+        o.shop_online === false ? "block" : "none";
+    }).catch(() => {});
+}
+fetchOptions();
+setInterval(fetchOptions, 30000);  // C13 status poll
 $("aiEdit").addEventListener("change", () => {
   aiRequestId = null;
   invalidatePreview();
@@ -308,18 +550,18 @@ $("presets").addEventListener("change", e => {
       applyCropPreview();
     }
     if (!imageData) {
-      $("bgStatus").textContent = "এই ব্যাকগ্রাউন্ড বাছা হয়েছে। ছবি দিলেই এই রঙে তৈরি হয়ে আসবে।";
+      $("bgStatus").textContent = "এই রঙ বাছা হয়েছে। ছবি দিলেই এই রঙে তৈরি হয়ে আসবে।";
     } else if ($("aiEdit") && $("aiEdit").checked) {
       // AI edit is tied to the background it was made with:
       // a new background needs a NEW AI edit, never silent reuse
       // and never an automatic paid call. Customer presses again.
       invalidatePreview();
-      msg("ব্যাকগ্রাউন্ড বদলেছেন। ভালো এডিট নতুন ব্যাকগ্রাউন্ডে আবার করতে \u201cছবি তৈরি করে দেখান\u201d চাপুন, দোকানের নতুন অনুমোদন লাগবে।");
+      msg("পেছনের রঙ বদলেছেন। AI এডিট নতুন রঙে আবার করতে \u201cছবি তৈরি করে দেখান\u201d চাপুন, দোকানের নতুন অনুমোদন লাগবে।");
     } else {
       // Owner 2026-12-29 phone test: tapping a background must
       // change the photo at once (like the demo), even before
       // any preview was made. Auto-regenerate, no extra button.
-      $("bgStatus").textContent = "ব্যাকগ্রাউন্ড বদলানো হচ্ছে, একটু অপেক্ষা করুন…";
+      $("bgStatus").textContent = "পেছনের রঙ বদলানো হচ্ছে, একটু অপেক্ষা করুন…";
       runPreview(true);
     }
   });
@@ -335,16 +577,25 @@ function applyCropPreview() {
   // the frame already shows the background-applied photo, the
   // transform is relative to the zoom/offset baked into it, so
   // the new background stays and only the person moves/scales.
+  // C12: translate FIRST, then scale — CSS scale() also
+  // magnifies a following translation, which made the screen
+  // framing differ from the server framing.
   $("chosen").style.transform = frameFinished
-    ? `scale(${z / frameZoom}) translateY(${(o - frameOffset) * 0.6}%)`
-    : `scale(${z / 100}) translateY(${o * 0.6}%)`;
+    ? `translateY(${(o - frameOffset) * 0.6}%) scale(${z / frameZoom})`
+    : `translateY(${o * 0.6}%) scale(${z / 100})`;
 }
 function invalidatePreview() {
-  if (previewId) {  // old sheet no longer matches the choices
+  previewGen++;  // C5: any in-flight preview result is stale
+  if (previewId) {
     previewId = null;
     $("printBtn").style.display = "none";
+    $("sheet").style.display = "none";
+    $("sheet").removeAttribute("src");
+    $("bgPreview").style.display = "none";
+    $("bgPreview").removeAttribute("src");
     msg("বাছাই বদলেছেন। আবার \u201cছবি তৈরি করে দেখান\u201d চাপুন।");
   }
+  updateSticky();
 }
 function selectedBackground() {
   const el = document.querySelector('input[name=background]:checked');
@@ -413,6 +664,7 @@ applyCropPreview();
 function onPhotoChosen(e) {
   const f = e.target.files[0];
   if (!f) return;
+  if (f.size > 40 * 1048576) return msg(bigFileMsg(f, 15), "err");
   // Downscale on the phone to max 1600px before upload (speed
   // fix 2026-12-29): print cell is only 449x567px, so no
   // visible quality loss, but a 4MB camera photo uploads as
@@ -426,6 +678,8 @@ function onPhotoChosen(e) {
     clearTimeout(cropRegenTimer);
     $("chosen").src = imageData;
     $("cropFrame").style.display = "block";
+    $("sliderBox").style.display = "block";
+    previewGen++;
     $("zoom").value = 100; $("offsetY").value = 0;
     applyCropPreview();
     previewId = null;
@@ -436,6 +690,11 @@ function onPhotoChosen(e) {
     runPreview();  // show the photo with chosen background at once
   };
   const raw = () => {
+    // HEIC that the browser could not decode (non-Safari): the
+    // server cannot read it either -- say so in Bangla instead of
+    // uploading bytes that will fail mysteriously.
+    if (isHeic(f)) return msg(HEIC_MSG, "err");
+    if (f.size > 15 * 1048576) return msg(bigFileMsg(f, 15), "err");
     const reader = new FileReader();
     reader.onload = () => done(reader.result);
     reader.readAsDataURL(f);
@@ -497,7 +756,7 @@ async function waitForAiApproval() {
     if (d.status === "done") return;
     if (d.status === "rejected") {
       aiRequestId = null;
-      throw new Error("দোকান ভালো এডিট অনুমোদন করেনি। সাধারণ এডিটে প্রিন্ট করুন।");
+      throw new Error("দোকান AI এডিট অনুমোদন করেনি। সাধারণ এডিটে প্রিন্ট করুন।");
     }
     if (d.status === "expired") {
       aiRequestId = null;
@@ -505,10 +764,10 @@ async function waitForAiApproval() {
     }
     if (d.status === "failed") {
       aiRequestId = null;
-      throw new Error(d.error || "ভালো এডিট হয়নি। দোকানে বলুন।");
+      throw new Error(d.error || "AI এডিট হয়নি। দোকানে বলুন।");
     }
     msg(d.status === "running"
-      ? "দোকান অনুমোদন করেছে, ভালো এডিট হচ্ছে…"
+      ? "দোকান অনুমোদন করেছে, AI এডিট হচ্ছে…"
       : "দোকানের অনুমোদনের অপেক্ষায়… দোকানে টাকা দিয়ে অনুমোদন নিন।");
     await sleep(2000);
   }
@@ -520,7 +779,11 @@ async function runPreview(fromBg = false, retried = false) {
   if (!imageData) return msg("আগে আপনার ছবি দিন।", "err");
   if (previewBusy) { previewPending = true; previewPendingFromBg = previewPendingFromBg || fromBg; return; }  // latest wins
   previewBusy = true;
+  const gen = ++previewGen;
   $("previewBtn").disabled = true;
+  offerRetry("retryBtn", null);
+  showSkel("sheetSkeleton", true);
+  showSkel("bgSkeleton", true);
   msg("ছবি তৈরি হচ্ছে, একটু অপেক্ষা করুন…");
   $("bgStatus").style.color = "var(--green-d)";
   try {
@@ -535,6 +798,12 @@ async function runPreview(fromBg = false, retried = false) {
         ai_request_id: useAi ? aiRequestId : null,
       })});
     const d = await r.json();
+    if (gen !== previewGen) {
+      // C5: choices changed while building — discard this
+      // stale sheet, never enable Print with it.
+      previewPending = true;
+      throw new Error("__stale__");
+    }
     if (!r.ok) {
       // Stored photo expired (server restart): re-upload once.
       if (imageId && imageData && !retried) {
@@ -546,7 +815,8 @@ async function runPreview(fromBg = false, retried = false) {
     }
     if (d.image_id) imageId = d.image_id;
     previewId = d.preview_id;
-    const previewSrc = d.preview_url + "?t=" + Date.now();
+    const previewSrc = d.preview_url +
+      (d.preview_url.includes("?") ? "&t=" : "?t=") + Date.now();
     $("sheet").src = previewSrc;
     $("sheet").style.display = "block";
     // Owner phone test 2026-12-29: status said background changed
@@ -581,15 +851,30 @@ async function runPreview(fromBg = false, retried = false) {
     const price = d.price_taka
       ? " — ৳" + bn(d.price_taka) + (d.ai_price_taka
           ? " (ছবি ৳" + bn(d.photo_price_taka) +
-            " + ভালো এডিট ৳" + bn(d.ai_price_taka) + ")" : "")
+            " + AI এডিট ৳" + bn(d.ai_price_taka) + ")" : "")
       : "";
     msg(`${d.preset_label} — ${bn(d.count)}টা ছবি তৈরি${price}। ঠিক থাকলে প্রিন্ট চাপুন।`, "ok");
-    $("bgStatus").textContent = "ব্যাকগ্রাউন্ড বদলানো হয়েছে। ওপরের ছবিতে দেখুন।";
+    $("orderStatus").style.display = "none";
+    $("bgStatus").textContent = "পেছনের রঙ বদলানো হয়েছে। ওপরের ছবিতে দেখুন।";
+    updateSticky();
   } catch (err) {
+    if (err.message === "__stale__") {
+      showSkel("sheetSkeleton", false);
+      showSkel("bgSkeleton", false);
+      $("previewBtn").disabled = false;
+      previewBusy = false;
+      if (previewPending) { previewPending = false;
+        const f = previewPendingFromBg;
+        previewPendingFromBg = false; runPreview(f); }
+      return;
+    }
     msg(err.message, "err");
     $("bgStatus").textContent = err.message;
     $("bgStatus").style.color = "var(--red)";
+    offerRetry("retryBtn", () => runPreview(fromBg));
   }
+  showSkel("sheetSkeleton", false);
+  showSkel("bgSkeleton", false);
   $("previewBtn").disabled = false;
   previewBusy = false;
   if (previewPending) { previewPending = false; const f = previewPendingFromBg; previewPendingFromBg = false; runPreview(f); }
@@ -602,18 +887,27 @@ $("printBtn").addEventListener("click", async () => {
   try {
     const r = await fetch(apiUrl("/print"), {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({preview_id: previewId})});
+      body: JSON.stringify({preview_id: previewId,
+        idempotency_key: printKey("photo")})});
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "সমস্যা হয়েছে");
-    msg("✅ " + d.message, "ok");
+    msg(d.message, "ok");
+    startOrderStatus("orderStatus", d.order_id,
+      (d.price_taka != null
+        ? "মোট ৳" + bn(d.price_taka) + " দোকানে দিন। " : "") +
+      "ছাপা হয়ে গেলে দোকান থেকে নিন।");
     previewId = null;
+    printKeys.photo = null;
+    $("printBtn").disabled = false;
+    updateSticky();
   } catch (err) {
     msg(err.message, "err");
     $("printBtn").disabled = false;
+    offerRetry("retryBtn", () => $("printBtn").click());
   }
 });
 // ---- first screen: photo or document ----
-function showFlow(which) {
+function showFlow(which, btnId) {
   flowChosen = which;
   document.querySelectorAll(".photoFlow").forEach(
     el => el.style.display = which === "photo" ? "" : "none");
@@ -621,8 +915,15 @@ function showFlow(which) {
     el => el.style.display = which === "doc" ? "" : "none");
   document.querySelectorAll(".idFlow").forEach(
     el => el.style.display = which === "id" ? "" : "none");
-  if (which === "photo" && options && !options.ai_edit_available)
-    $("aiStep").style.display = "none";
+  document.querySelectorAll(".flowBtn").forEach(b => {
+    const on = btnId ? b.id === btnId
+      : (which === "photo" && b.id === "choosePhoto") ||
+        (which === "id" && b.id === "chooseId");
+    b.classList.toggle("selected", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  renderAiStep();  // C1 both orders
+  updateSticky();
   window.scrollTo({top: $("chooseFlow").offsetHeight, behavior: "smooth"});
 }
 $("choosePhoto").addEventListener("click", () => showFlow("photo"));
@@ -653,7 +954,8 @@ function chooseDocType(t) {
   $("docInfo").textContent = ""; $("docPrice").textContent = "";
   $("docPrintBtn").style.display = "none";
   docId = null;
-  showFlow("doc");
+  showFlow("doc",
+    {jpg: "chooseJpg", word: "chooseWord", pdf: "choosePdf"}[t]);
 }
 ["chooseJpg", "chooseWord", "choosePdf"].forEach(id =>
   $(id).addEventListener("click", () =>
@@ -698,29 +1000,51 @@ function docPriceShow() {
   const colour = document.querySelector(
     'input[name=docColour]:checked').value === "colour";
   const copies = Math.max(1, +$("docCopies").value || 1);
-  const range = $("docRange").value.trim();
-  let pages = docPages;
+  const range = normalizeDigits($("docRange").value.trim());
+  let pages = docPages, rangeBad = false;
   if (range) {
-    pages = 0;
+    const set = new Set();
     for (const part of range.split(",")) {
       const m = part.trim().match(/^(\d+)\s*-\s*(\d+)$/);
-      if (m) pages += (+m[2]) - (+m[1]) + 1;
-      else if (/^\d+$/.test(part.trim())) pages += 1;
+      if (m) {
+        if (+m[1] > +m[2] || +m[1] < 1 || +m[2] > docPages)
+          rangeBad = true;
+        for (let i = +m[1]; i <= +m[2]; i++) set.add(i);
+      } else if (/^\d+$/.test(part.trim())) {
+        if (+part < 1 || +part > docPages) rangeBad = true;
+        set.add(+part);
+      } else if (part.trim()) rangeBad = true;
     }
+    pages = set.size;
+  }
+  if (rangeBad) {
+    $("docPrice").textContent =
+      "পৃষ্ঠার range ঠিক নয়। মোট " + bn(docPages) + " পৃষ্ঠা আছে।";
+    updateSticky();
+    return;
   }
   const rate = colour ? docRates.colour : docRates.bw;
   $("docPrice").textContent =
     `${bn(pages)} পৃষ্ঠা × ${bn(copies)} কপি × ৳${bn(rate)} = ৳${bn(pages * copies * rate)}`;
+  updateSticky();
 }
 $("docFile").addEventListener("change", async () => {
   const file = $("docFile").files[0];
   if (!file) return;
   const ext = (file.name.split(".").pop() || "").toLowerCase();
+  if (isHeic(file)) { $("docMsg").textContent = HEIC_MSG; return; }
   if (!DOC_TYPES[docType].exts.includes(ext)) {
     $("docMsg").textContent = DOC_TYPES[docType].err;
     return;
   }
+  if (file.size > 20 * 1048576) {
+    $("docMsg").textContent = bigFileMsg(file, 20);
+    return;
+  }
   $("docMsg").textContent = "ফাইল দেখা হচ্ছে…";
+  offerRetry("docRetryBtn", null);
+  $("docWarn").style.display = "none";
+  showSkel("docSkeleton", true);
   const shrunk = await shrinkImageFile(file);
   const data = shrunk || await new Promise(res => {
     const r = new FileReader();
@@ -740,9 +1064,26 @@ $("docFile").addEventListener("change", async () => {
     if (d.preview_url) { $("docPreview").src = d.preview_url;
       $("docPreview").style.display = "block"; }
     $("docPrintBtn").style.display = "block";
+    $("docPrintBtn").disabled = false;
     $("docMsg").textContent = "";
+    $("docOrderStatus").style.display = "none";
+    if (docType === "jpg") {  // small JPG -> blurry on full A4
+      const [iw, ih] = await imageDims(file);
+      const scale = Math.min((210 - 25.4) / iw, (297 - 25.4) / ih);
+      const warn = lowResWarning(iw, ih, iw * scale, ih * scale);
+      // server may also send warning data (sheet_engine) -- prefer it
+      const serverWarn = d.warning_bn || (d.low_res && d.low_res.message_bn);
+      if (serverWarn || warn) {
+        $("docWarn").textContent = "" + (serverWarn || warn);
+        $("docWarn").style.display = "block";
+      }
+    }
     docPriceShow();
-  } catch (err) { $("docMsg").textContent = err.message; }
+  } catch (err) {
+    $("docMsg").textContent = err.message;
+    offerRetry("docRetryBtn",
+      () => $("docFile").dispatchEvent(new Event("change")));
+  } finally { showSkel("docSkeleton", false); }
 });
 ["docCopies", "docRange"].forEach(id =>
   $(id).addEventListener("input", docPriceShow));
@@ -758,15 +1099,22 @@ $("docPrintBtn").addEventListener("click", async () => {
         copies: Math.max(1, +$("docCopies").value || 1),
         colour: document.querySelector(
           'input[name=docColour]:checked').value === "colour",
-        page_range: $("docRange").value.trim()})});
+        page_range: normalizeDigits($("docRange").value.trim()),
+        idempotency_key: printKey("doc")})});
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "সমস্যা হয়েছে");
-    $("docMsg").textContent = "✅ " + d.message +
-      ` মোট ৳${bn(d.price_taka)} দোকানে দিন।`;
+    $("docMsg").textContent = d.message;
+    $("docMsg").className = "ok";
+    startOrderStatus("docOrderStatus", d.order_id,
+      `মোট ৳${bn(d.price_taka)} দোকানে দিন। ছাপা হয়ে গেলে দোকান থেকে নিন।`);
     docId = null;
+    printKeys.doc = null;
+    updateSticky();
   } catch (err) {
     $("docMsg").textContent = err.message;
+    $("docMsg").className = "err";
     $("docPrintBtn").disabled = false;
+    offerRetry("docRetryBtn", () => $("docPrintBtn").click());
   }
 });
 
@@ -780,6 +1128,7 @@ function idPriceShow() {
   const rate = colour ? idRates.colour : idRates.bw;
   $("idPrice").textContent =
     `১ পৃষ্ঠা × ${bn(copies)} কপি × ৳${bn(rate)} = ৳${bn(copies * rate)}`;
+  updateSticky();
 }
 async function readFilePart(input) {
   const file = input.files[0];
@@ -793,7 +1142,19 @@ async function readFilePart(input) {
 }
 async function idPreviewLoad() {
   if (!$("idFront").files[0]) return;
+  for (const input of [$("idFront"), $("idBack")]) {
+    const f = input.files[0];
+    if (!f) continue;
+    if (isHeic(f)) { $("idMsg").textContent = HEIC_MSG; return; }
+    if (f.size > 20 * 1048576) {
+      $("idMsg").textContent = bigFileMsg(f, 20);
+      return;
+    }
+  }
   $("idMsg").textContent = "ছবি দেখা হচ্ছে…";
+  offerRetry("idRetryBtn", null);
+  $("idWarn").style.display = "none";
+  showSkel("idSkeleton", true);
   try {
     const body = {front: await readFilePart($("idFront")),
                   back: await readFilePart($("idBack"))};
@@ -811,8 +1172,28 @@ async function idPreviewLoad() {
     $("idPrintBtn").style.display = "block";
     $("idPrintBtn").disabled = false;
     $("idMsg").textContent = "";
+    $("idOrderStatus").style.display = "none";
+    {  // small card photo -> blurry at 100mm wide
+      const warns = [];
+      for (const input of [$("idFront"), $("idBack")]) {
+        const f = input.files[0];
+        if (!f) continue;
+        const [iw, ih] = await imageDims(f);
+        const ew = Math.max(iw, ih), eh = Math.min(iw, ih);
+        const warn = lowResWarning(ew, eh, 100, 100 * eh / ew);
+        if (warn) warns.push(warn);
+      }
+      const serverWarn = d.warning_bn || (d.low_res && d.low_res.message_bn);
+      if (serverWarn || warns.length) {
+        $("idWarn").textContent = "" + (serverWarn || warns[0]);
+        $("idWarn").style.display = "block";
+      }
+    }
     idPriceShow();
-  } catch (err) { $("idMsg").textContent = err.message; }
+  } catch (err) {
+    $("idMsg").textContent = err.message;
+    offerRetry("idRetryBtn", idPreviewLoad);
+  } finally { showSkel("idSkeleton", false); }
 }
 ["idFront", "idBack"].forEach(id =>
   $(id).addEventListener("change", idPreviewLoad));
@@ -829,17 +1210,122 @@ $("idPrintBtn").addEventListener("click", async () => {
         copies: Math.max(1, +$("idCopies").value || 1),
         colour: document.querySelector(
           'input[name=idColour]:checked').value === "colour",
-        page_range: ""})});
+        page_range: "", idempotency_key: printKey("id")})});
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "সমস্যা হয়েছে");
-    $("idMsg").textContent = "✅ " + d.message +
-      ` মোট ৳${bn(d.price_taka)} দোকানে দিন।`;
+    $("idMsg").textContent = d.message;
+    $("idMsg").className = "ok";
+    startOrderStatus("idOrderStatus", d.order_id,
+      `মোট ৳${bn(d.price_taka)} দোকানে দিন। ছাপা হয়ে গেলে দোকান থেকে নিন।`);
     idDocId = null;
+    printKeys.id = null;
+    updateSticky();
   } catch (err) {
     $("idMsg").textContent = err.message;
+    $("idMsg").className = "err";
     $("idPrintBtn").disabled = false;
+    offerRetry("idRetryBtn", () => $("idPrintBtn").click());
   }
 });
+
+$("stickyPrint").addEventListener("click", () => {
+  if (flowChosen === "photo") $("printBtn").click();
+  else if (flowChosen === "doc") $("docPrintBtn").click();
+  else if (flowChosen === "id") $("idPrintBtn").click();
+});
+$("docFileBtn").addEventListener("click", () => $("docFile").click());
+$("idFrontBtn").addEventListener("click", () => $("idFront").click());
+$("idBackBtn").addEventListener("click", () => $("idBack").click());
+$("docFile").addEventListener("change", () => {
+  const f = $("docFile").files[0];
+  $("docFileName").textContent = f ? f.name : "কোনো ফাইল বাছা হয়নি";
+});
+$("idFront").addEventListener("change", () => {
+  const f = $("idFront").files[0];
+  $("idFrontName").textContent = f ? f.name : "";
+});
+$("idBack").addEventListener("change", () => {
+  const f = $("idBack").files[0];
+  $("idBackName").textContent = f ? f.name : "";
+});
+$("aiEdit").addEventListener("change", updateSticky);
+$("quantities").addEventListener("change", updateSticky);
+// C3: resume last order status after reload (within 2 hours).
+try {
+  const last = JSON.parse(localStorage.getItem("lastOrder") || "null");
+  if (last && last.orderId && Date.now() - last.ts < 2 * 3600e3)
+    startOrderStatus(last.elId, last.orderId, last.extra);
+} catch (e) {}
+
+// ---- English toggle (static UI text; server-sent labels and
+// prices stay as the shop set them). Default stays Bangla. ----
+const EN = {
+  "ছবি প্রিন্ট করুন": "Print your photo",
+  "ছবি দিন, মাপ আর সংখ্যা বাছুন, প্রিন্ট চাপুন":
+    "Add a photo, choose size and quantity, tap Print",
+  "কী প্রিন্ট করবেন?": "What do you want to print?",
+  "ছবি প্রিন্ট": "Photo print", "পাসপোর্ট সাইজ ছবি": "Passport-size photos",
+  "JPG প্রিন্ট": "JPG print", "JPG / PNG ছবি": "JPG / PNG image",
+  "Word প্রিন্ট": "Word print", "DOC / DOCX ফাইল": "DOC / DOCX file",
+  "ডকুমেন্ট (PDF) প্রিন্ট": "Document (PDF) print", "PDF ফাইল": "PDF file",
+  "আইডি কার্ড প্রিন্ট": "ID card print", "সামনে + পেছনে": "Front + back",
+  "আপনার ছবি দিন": "Add your photo",
+  "ক্যামেরা দিয়ে ছবি তুলুন": "Take a photo",
+  "গ্যালারি থেকে ছবি বাছুন": "Choose from gallery",
+  "ছবি ছোট বড় করুন": "Zoom photo", "মুখ ওপর নিচে সরান": "Move face up/down",
+  "ছোট": "Smaller", "বড়": "Bigger", "ওপরে": "Up", "নিচে": "Down",
+  "মাঝখানে": "Centred",
+  "পেছনের রঙ বাছুন": "Choose background colour",
+  "ছবির মাপ বাছুন": "Choose photo size",
+  "কয়টা ছবি নেবেন?": "How many photos?",
+  "AI এডিট (ঐচ্ছিক)": "AI edit (optional)",
+  "দেখে নিন, তারপর প্রিন্ট": "Preview, then print",
+  "ছবি তৈরি করে দেখান": "Make preview", "প্রিন্ট করুন": "Print",
+  "আবার চেষ্টা করুন": "Try again",
+  "সাদা": "White", "হালকা নীল": "Light blue", "হালকা ধূসর": "Light grey",
+  "হালকা সবুজ": "Light green", "হালকা গোলাপি": "Light pink",
+  "ক্রিম": "Cream", "হালকা বেগুনি": "Light purple",
+  "আসলটাই থাকুক": "Keep original",
+  "কয় কপি?": "How many copies?", "সাদা-কালো": "Black & white",
+  "রঙিন": "Colour", "সব পৃষ্ঠা": "All pages",
+  "ডকুমেন্ট প্রিন্ট করুন": "Print document",
+  "আইডি কার্ড প্রিন্ট করুন": "Print ID card",
+  "সামনের ছবি": "Front photo", "পেছনের ছবি (ঐচ্ছিক)": "Back photo (optional)",
+  "ফাইল দিন। পৃষ্ঠা গুনে দাম দেখাবে, তারপর প্রিন্ট চাপুন।":
+    "Add the file. Pages are counted and priced, then tap Print."};
+let lang = localStorage.getItem("lang") || "bn";
+const origText = new WeakMap();
+function applyLang() {
+  const walker = document.createTreeWalker(document.body,
+    NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    if (!origText.has(node)) origText.set(node, node.nodeValue);
+    const orig = origText.get(node);
+    const key = orig.trim();
+    node.nodeValue = (lang === "en" && EN[key])
+      ? orig.replace(key, EN[key]) : orig;
+  }
+  document.querySelectorAll("[placeholder]").forEach(el => {
+    if (!el.dataset.phOrig) el.dataset.phOrig = el.placeholder;
+    el.placeholder = (lang === "en" && EN[el.dataset.phOrig])
+      ? EN[el.dataset.phOrig] : el.dataset.phOrig;
+  });
+  $("langToggle").textContent = lang === "en" ? "বাংলা" : "English";
+  document.documentElement.lang = lang;
+}
+$("langToggle").addEventListener("click", () => {
+  lang = lang === "en" ? "bn" : "en";
+  localStorage.setItem("lang", lang);
+  applyLang();
+});
+// Options/prices render after load (and on change): re-apply so
+// freshly rendered labels follow the chosen language.
+new MutationObserver(() => { if (lang === "en") applyLang(); })
+  .observe(document.querySelector("main"),
+           {childList: true, subtree: true});
+if (lang === "en") applyLang();
 </script>
 </body>
 </html>
