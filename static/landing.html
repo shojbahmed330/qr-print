@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ছবি প্রিন্ট — Form Pilot Ai</title>
+<meta name="description" content="দোকানের QR scan করে নিজের মোবাইল থেকে ছবি পাঠান, দোকান থেকে পাসপোর্ট সাইজ ছবি প্রিন্ট নিন।">
+<link rel="icon" href="/static/logo.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--green:#166534;--green-d:#14532d;--ink:#2b2a24;--muted:#6b6a5e;
+    --cream:#fdf6e9;--cream2:#f7ecd7;--card:#fffaf0;--soft:#eef4ff;
+    --line:#e7dcc4;--gold:#d97706;--radius:20px;
+    --shadow:0 6px 22px rgba(120,90,20,.10)}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Hind Siliguri","Noto Sans Bengali",system-ui,sans-serif;
+    background:linear-gradient(180deg,var(--cream) 0%,var(--cream2) 100%);
+    color:var(--ink);line-height:1.6}
+  .wrap{max-width:880px;margin:0 auto;padding:0 18px 56px}
+  header{text-align:center;padding:44px 0 8px}
+  .plate{display:inline-flex;align-items:center;justify-content:center;
+    background:var(--soft);border:1px solid #dbe6fb;border-radius:26px;
+    padding:16px 22px;box-shadow:var(--shadow)}
+  .plate img{width:92px;height:92px;object-fit:contain}
+  h1{margin:22px 0 6px;font-size:38px;font-weight:700;color:var(--green-d)}
+  .tag{margin:0 auto;max-width:620px;font-size:18px;color:var(--muted)}
+  .cta{display:inline-block;margin-top:24px;background:var(--green);color:#fff8ec;
+    font-size:19px;font-weight:700;padding:14px 30px;border-radius:999px;
+    box-shadow:0 8px 20px rgba(22,101,52,.28)}
+  section{background:var(--card);border:1px solid var(--line);
+    border-radius:var(--radius);padding:26px 26px 10px;margin-top:26px;
+    box-shadow:var(--shadow)}
+  h2{margin:0 0 14px;font-size:24px;font-weight:700;color:var(--green-d)}
+  p{margin:0 0 14px;font-size:17px}
+  .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
+    gap:14px;margin-bottom:16px}
+  .step{background:var(--cream);border:1px solid var(--line);
+    border-radius:16px;padding:18px}
+  .num{display:inline-flex;align-items:center;justify-content:center;
+    width:32px;height:32px;border-radius:50%;background:var(--green);
+    color:#fff8ec;font-weight:700;font-size:16px;margin-bottom:10px}
+  .step h3{margin:0 0 6px;font-size:18px}
+  .step p{margin:0;font-size:15.5px;color:var(--muted)}
+  ul{margin:0 0 16px;padding-left:22px;font-size:17px}
+  li{margin-bottom:8px}
+  .note{background:var(--soft);border:1px solid #dbe6fb;border-radius:16px;
+    padding:18px 20px;margin-bottom:16px;font-size:17px}
+  footer{text-align:center;color:var(--muted);font-size:15px;margin-top:34px}
+  @media (max-width:560px){h1{font-size:31px}.tag{font-size:16.5px}
+    section{padding:22px 18px 6px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="plate"><img src="/static/logo.svg" alt="Form Pilot Ai"></div>
+    <h1>ছবি প্রিন্ট</h1>
+    <p class="tag">দোকানে গিয়ে লাইনে দাঁড়িয়ে ছবি তোলার ঝামেলা নেই।
+      দোকানের QR scan করে নিজের মোবাইল থেকেই ছবি পাঠান,
+      প্রিন্ট তৈরি হলে দোকান থেকে নিয়ে যান।</p>
+    <span class="cta">দোকানের QR scan করুন</span>
+  </header>
+
+  <section>
+    <h2>এটা কী?</h2>
+    <p>ছবি প্রিন্ট হলো দোকানের জন্য তৈরি একটি সেবা। পাসপোর্ট সাইজ ছবি,
+      আইডি কার্ড, document আর Word ফাইল — customer নিজের মোবাইল থেকে
+      পাঠায়, দোকানের কম্পিউটারে সরাসরি প্রিন্ট হয়। ছবির পেছনের রঙ
+      বদলানো, মাপ আর সংখ্যা বেছে নেওয়া — সব customer নিজেই করে।</p>
+  </section>
+
+  <section>
+    <h2>Customer কীভাবে ছবি দেবেন?</h2>
+    <div class="steps">
+      <div class="step"><span class="num">১</span>
+        <h3>QR scan করুন</h3>
+        <p>দোকানে টাঙানো poster-এর QR code মোবাইলের camera দিয়ে scan করুন।
+          কোনো app নামাতে হবে না।</p></div>
+      <div class="step"><span class="num">২</span>
+        <h3>ছবি বেছে নিন</h3>
+        <p>মোবাইলের gallery থেকে ছবি দিন, পেছনের রঙ, মাপ আর কয়টা
+          প্রিন্ট চান বেছে নিন।</p></div>
+      <div class="step"><span class="num">৩</span>
+        <h3>দোকান থেকে নিন</h3>
+        <p>অর্ডার দোকানের কম্পিউটারে পৌঁছে যাবে। প্রিন্ট তৈরি হলে
+          দোকান থেকে নিয়ে যান।</p></div>
+    </div>
+    <div class="note">প্রতিটি দোকানের QR আলাদা। আপনি যে দোকানের QR
+      scan করবেন, ছবি শুধু সেই দোকানেই যাবে — অন্য কোনো দোকান
+      আপনার ছবি দেখতে পাবে না।</div>
+  </section>
+
+  <section>
+    <h2>দোকানদারের জন্য সুবিধা</h2>
+    <ul>
+      <li>Customer নিজে ছবি, রঙ, মাপ আর সংখ্যা ঠিক করে দেয় —
+        দোকানদারের সময় বাঁচে।</li>
+      <li>ছবি সরাসরি দোকানের কম্পিউটারে আসে, এক চাপে প্রিন্ট।</li>
+      <li>পাসপোর্ট ছবি, আইডি কার্ড, document, Word — সব এক জায়গায়।</li>
+      <li>দোকানের নিজস্ব QR poster, customer শুধু আপনার দোকানেই
+        অর্ডার পাঠাতে পারবে।</li>
+    </ul>
+  </section>
+
+  <footer>Form Pilot Ai — ছবি প্রিন্ট<br>
+    ছবি দিতে দোকানে গিয়ে poster-এর QR scan করুন।</footer>
+</div>
+</body>
+</html>

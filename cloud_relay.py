@@ -889,7 +889,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             cleanup_expired()
-            if path in ("/", "/health"):
+            if path == "/":
+                return self.landing_page()
+            if path == "/health":
                 info = storage_info()
                 return self.send_json({
                     "ok": True, "service": "photo-print-cloud",
@@ -1004,6 +1006,18 @@ class Handler(BaseHTTPRequestHandler):
     do_PATCH = do_PUT
 
     # ----------------------------------------------------------- customer
+    def landing_page(self):
+        # Public landing page for the root domain. No shop list
+        # or shop links here by design: each shop's customer
+        # page is reachable only through that shop's QR (/s/...).
+        body = (STATIC / "landing.html").read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self._privacy_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
     def customer_page(self, shop_id: str):
         if shop_id not in load_shops():
             return self.shop_not_found()
